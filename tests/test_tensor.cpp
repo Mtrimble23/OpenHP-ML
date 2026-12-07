@@ -1,3 +1,4 @@
+#include <array>
 #include <cstdint>
 #include <cstdio>
 #include <span>
@@ -59,7 +60,9 @@ int main() {
 
     // Rank limit and size overflow are rejected
     threw = false;
-    try { Tensor<float> big({1, 1, 1, 1, 1, 1, 1, 1, 1}); } catch (const std::invalid_argument&) { threw = true; }
+    std::array<std::size_t, openhp::kMaxDims + 1> too_many{};
+    too_many.fill(1);
+    try { Tensor<float> big(too_many); } catch (const std::invalid_argument&) { threw = true; }
     CHECK(threw);
     threw = false;
     try { Tensor<float> huge({SIZE_MAX, 2}); } catch (const std::length_error&) { threw = true; }

@@ -1,0 +1,91 @@
+#include <stdexcept>
+
+#include "openhp/ops/matmul.hpp"
+#include "kernels/kernels.hpp"
+
+namespace openhp::ops {
+
+namespace {
+
+// Below this many multiply-adds (M*N*K), copying data to the GPU costs more
+// than it saves, so Auto stays on the CPU. 2^24 is a 256^3 problem, which is
+// where Metal overtook CpuTiled on an M5 Max. Re-tune when either kernel improves.
+constexpr std::size_t kGpuMinWork = std::size_t{1} << 24;
+
+MatmulBackend resolve(MatmulBackend requested, std::size_t M, std::size_t N, std::size_t K) {
+    if (requested != MatmulBackend::Auto) {
+        if (!backend_available(requested)) {
+            throw std::runtime_error("matmul: requested backend is not built in or has no device");
+        }
+        return requested;
+    }
+
+    const bool large = M != 0 && N != 0 && K != 0 && M * N >= kGpuMinWork / K;
+    if (large && backend_available(MatmulBackend::Metal)) return MatmulBackend::Metal;
+    if (large && backend_available(MatmulBackend::Cuda)) return MatmulBackend::Cuda;
+    return MatmulBackend::CpuTiled;
+}
+
+} // namespace
+
+bool backend_available(MatmulBackend backend) noexcept {
+    switch(backend) {
+        case MatmulBackend::Auto:
+        case MatmulBackend::CpuNaive:
+        case MatmulBackend::CpuTiled:
+            return true;
+        case MatmulBackend::Metal:
+#if defined(OPENHP_WITH_METAL)
+            return kernels::metal_available();
+#else
+            return false;
+#endif
+        case MatmulBackend::Cuda:
+#if defined(OPENHP_WITH_CUDA)
+            return kernels::cuda_available();
+#else
+            return false;
+#endif
+    }
+    return false;
+}
+
+Tensor<float> matmul(const Tensor<float>& a, const Tensor<float>& b, MatmulBackend backend) {
+    if (a.ndim() != 2 || b.ndim() != 2) {
+        throw std::invalid_argument("matmul: both inputs must be 2-D");
+    }
+    const std::size_t M = a.shape()[0];
+    const std::size_t K = a.shape()[1];
+    const std::size_t N = b.shape()[1];
+    if (b.shape()[0] != K) {
+        throw std::invalid_argument("matmul: inner dimensions differ (a is M x K, b must be K x N)");
+    }
+
+    const Tensor<float> A = a.contiguous();
+    const Tensor<float> B = b.contiguous();
+
+    Tensor<float> C({M, N});
+
+    switch(resolve(backend, M, N, K)) {
+        case MatmulBackend::CpuNaive:
+            kernels::matmul_naive_f32(A.data(), B.data(), C.data(), M, N, K);
+            break;
+        case MatmulBackend::Auto:
+        case MatmulBackend::CpuTiled:
+            kernels::matmul_tiled_f32(A.data(), B.data(), C.data(), M, N, K);
+            break;
+        case MatmulBackend::Metal:
+#if defined(OPENHP_WITH_METAL)
+            kernels::matmul_metal_f32(A.data(), B.data(), C.data(), M, N, K);
+#endif
+            break;
+        case MatmulBackend::Cuda:
+#if defined(OPENHP_WITH_CUDA)
+            kernels::matmul_cuda_f32(A.data(), B.data(), C.data(), M, N, K);
+#endif
+            break;
+    }
+    return C;
+}
+
+} // namespace openhp::ops 

@@ -4,7 +4,7 @@
 
 namespace openhp {
 
-inline constexpr std::size_t kMaxDims = 8;
+inline constexpr std::size_t kMaxDims = 16;
 inline constexpr std::size_t kDefaultAlignment = 64;
 
 }
