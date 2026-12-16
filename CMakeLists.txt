@@ -10,6 +10,8 @@ option(OPENHP_BUILD_TESTS "Build the test executables" ON)
 option(OPENHP_SANITIZE "Build with AddressSanitizer and UBSan (not MSVC)" OFF)
 option(OPENHP_WITH_METAL "Build the Metal GPU backend (Apple only)" ${APPLE})
 option(OPENHP_WITH_CUDA "Build the CUDA GPU backend (needs the CUDA toolkit)" OFF)
+option(OPENHP_BUILD_BENCHMARKS "Build the benchmark executables" ON)
+option(OPENHP_ENABLE_AVX2 "x86 only: build SIMD kernels with AVX2 + FMA (the binary then needs an AVX2 CPU)" OFF)
 
 # Turn on the extra languages before any target is created.
 if(OPENHP_WITH_METAL)
@@ -48,6 +50,10 @@ add_library(openhp
     src/ops/matmul.cpp
     src/kernels/cpu/matmul_naive.cpp
     src/kernels/cpu/matmul_tiled.cpp
+    src/core/thread_pool.cpp
+    src/ops/gemv.cpp
+    src/kernels/cpu/matvec.cpp
+    src/kernels/cpu/vecmat.cpp
 )
 add_library(openhp::openhp ALIAS openhp)
 
@@ -58,6 +64,23 @@ target_include_directories(openhp
 target_compile_features(openhp PUBLIC cxx_std_20)
 set_target_properties(openhp PROPERTIES CXX_EXTENSIONS OFF)
 target_link_libraries(openhp PRIVATE openhp_warnings)
+
+# The thread pool needs the platform's thread library (pthreads on Linux).
+find_package(Threads REQUIRED)
+target_link_libraries(openhp PRIVATE Threads::Threads)
+
+# ARM64 always has NEON, so nothing to turn on for Apple Silicon. On x86 the
+# default target has no AVX2, and simd.hpp falls back to scalar code unless
+# the SIMD kernel files are built for AVX2.
+if(OPENHP_ENABLE_AVX2)
+    if(MSVC)
+        set(OPENHP_AVX2_FLAGS "/arch:AVX2")
+    else()
+        set(OPENHP_AVX2_FLAGS "-mavx2;-mfma")
+    endif()
+    set_source_files_properties(src/kernels/cpu/matvec.cpp src/kernels/cpu/vecmat.cpp
+        PROPERTIES COMPILE_OPTIONS "${OPENHP_AVX2_FLAGS}")
+endif()
 
 if(OPENHP_WITH_METAL)
     target_sources(openhp PRIVATE src/kernels/metal/matmul_metal.mm)
@@ -87,4 +110,14 @@ if(OPENHP_BUILD_TESTS)
     add_executable(test_matmul tests/test_matmul.cpp)
     target_link_libraries(test_matmul PRIVATE openhp::openhp openhp_warnings)
     add_test(NAME matmul COMMAND test_matmul)
+
+    add_executable(test_gemv tests/test_gemv.cpp)
+    target_link_libraries(test_gemv PRIVATE openhp::openhp openhp_warnings)
+    add_test(NAME gemv COMMAND test_gemv)
+endif()
+
+# ---- Benchmarks -------------------------------------------------------------
+if(OPENHP_BUILD_BENCHMARKS)
+    add_executable(bench_gemv benchmarks/bench_gemv.cpp)
+    target_link_libraries(bench_gemv PRIVATE openhp::openhp openhp_warnings)
 endif()

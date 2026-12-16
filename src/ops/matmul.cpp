@@ -1,6 +1,7 @@
 #include <stdexcept>
 
 #include "openhp/ops/matmul.hpp"
+#include "openhp/ops/gemv.hpp"
 #include "kernels/kernels.hpp"
 
 namespace openhp::ops {
@@ -59,6 +60,11 @@ Tensor<float> matmul(const Tensor<float>& a, const Tensor<float>& b, MatmulBacke
     const std::size_t N = b.shape()[1];
     if (b.shape()[0] != K) {
         throw std::invalid_argument("matmul: inner dimensions differ (a is M x K, b must be K x N)");
+    }
+
+    if (backend == MatmulBackend::Auto && (N == 1 || M == 1)) {
+        if (N == 1) return matvec(a, b.contiguous().reshape({K})).reshape({M, 1});
+        return vecmat(a.contiguous().reshape({K}), b).reshape({1, N});
     }
 
     const Tensor<float> A = a.contiguous();
