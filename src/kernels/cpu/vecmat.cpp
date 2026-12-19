@@ -1,6 +1,8 @@
 #include <algorithm>
+#include <vector>
 
 #include "core/thread_pool.hpp"
+#include "kernels/cpu/gemv_split.hpp"
 #include "kernels/cpu/simd.hpp"
 #include "kernels/kernels.hpp"
 
@@ -54,6 +56,39 @@ void vecmat_cols_blocked(const float* OPENHP_RESTRICT x, const float* OPENHP_RES
     }
 }
 
+// Threading split 1: threads take slices of columns and write y directly.
+
+void vecmat_split_cols(const float* x, const float* A, float* y, std::size_t M, std::size_t N,
+                       detail::ThreadPool& pool) {
+    constexpr std::size_t kUnit = 32;
+    const std::size_t units = (N + kUnit - 1) / kUnit;
+    const std::size_t grain = std::max<std::size_t>(1, kThreadGrainWork / (kUnit * std::max<std::size_t>(M, 1)));
+
+    pool.parallel_for(units, grain, [&](std::size_t u0, std::size_t u1) {
+        vecmat_cols_blocked(x, A, y, M, N, u0 * kUnit, std::min(u1 * kUnit, N));
+    });
+}
+
+// Threading split 2: for tall, skinny A. Part p computes a partial y from
+void vecmat_split_rows(const float* x, const float* A, float* y, std::size_t M, std::size_t N,
+                       detail::ThreadPool& pool) {
+    const SplitPlan plan = plan_split(M, M * N, kRows, pool.size());
+    if (plan.parts == 1) {
+        vecmat_cols_blocked(x, A, y, M, N, 0, N);
+        return;
+    }
+
+    std::vector<float> partial(plan.parts * N);
+    pool.parallel_for(plan.parts, 1, [&](std::size_t p0, std::size_t p1) {
+        for (std::size_t p = p0; p < p1; ++p) {
+            const std::size_t r0 = p * plan.step;
+            const std::size_t r1 = std::min(r0 + plan.step, M);
+            vecmat_cols_blocked(x + r0, A + r0 * N, partial.data() + p * N, r1 - r0, N, 0, N);
+        }
+    });
+    sum_partials(partial.data(), plan.parts, N, y);
+}
+
 } // namespace
 
 // Scalar
@@ -92,15 +127,14 @@ void vecmat_blocked_f32(const float* OPENHP_RESTRICT x, const float* OPENHP_REST
 }
 
 // Multithreaded
-void vecmat_threaded_f32(const float* x, const float* A, float* y, 
+void vecmat_threaded_f32(const float* x, const float* A, float* y,
                          std::size_t M, std::size_t N) {
-    constexpr std::size_t kUnit = 32;
-    const std::size_t units = (N + kUnit - 1) / kUnit;
-    const std::size_t grain = std::max<std::size_t>(1, (std::size_t{1} << 18) / (kUnit * std::max<std::size_t>(M, 1)));
-
-    detail::ThreadPool::instance().parallel_for(units, grain, [&](std::size_t u0, std::size_t u1) {
-        vecmat_cols_blocked(x, A, y, M, N, u0 * kUnit, std::min(u1 * kUnit, N));
-    });
+    detail::ThreadPool& pool = detail::ThreadPool::instance();
+    if (M >= N) {
+        vecmat_split_rows(x, A, y, M, N, pool);
+    } else {
+        vecmat_split_cols(x, A, y, M, N, pool);
+    }
 }
 
 } // namespace: openhp::kernels

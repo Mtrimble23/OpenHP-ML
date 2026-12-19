@@ -65,6 +65,8 @@ int main() {
     const std::size_t sizes[][2] = {  // M, N
         {0, 5}, {5, 0}, {1, 1}, {3, 7}, {4, 16}, {17, 33}, {64, 64}, {129, 257},
         {1000, 3}, {3, 1000}, {513, 2049}, {2000, 1500},
+        {1000, 3}, {3, 1000}, {513, 2049}, {2000, 1500},
+        {1, 600001}, {5, 200003}, {600001, 1}, {200003, 5}, {40000, 37},
     };
 
     for (const auto& s : sizes) {
@@ -77,6 +79,34 @@ int main() {
         for (GemvMethod m : methods) {
             CHECK(close(openhp::ops::matvec(A, xn, m), want_mv, N));
             CHECK(close(openhp::ops::vecmat(xm, A, m), want_vm, M));
+        }
+    }
+
+    // Big short-wide and tall-skinny matrices, split into many parts (up to 4
+    // per thread). Entries are -1, 0 or 1, so every partial sum is a small
+    // integer that float holds exactly: the threaded result must match the
+    // reference exactly, and a part that's missing or added twice shows up.
+    {
+        std::uniform_int_distribution<int> trit(-1, 1);
+        auto small_ints = [&](std::initializer_list<std::size_t> shape) {
+            Tensor<float> t(shape);
+            for (std::size_t i = 0; i < t.size(); ++i) t.data()[i] = float(trit(rng));
+            return t;
+        };
+        const std::size_t big[][2] = {{2, 3000017}, {3000017, 2}, {7, 1000003}, {1000003, 7}};
+        for (const auto& s : big) {
+            const std::size_t M = s[0], N = s[1];
+            auto A = small_ints({M, N});
+            auto xn = small_ints({N});
+            auto xm = small_ints({M});
+            const auto want_mv = ref_matvec(A, xn);
+            const auto want_vm = ref_vecmat(xm, A);
+            for (GemvMethod m : {GemvMethod::Multithreaded, GemvMethod::Auto}) {
+                const auto mv = openhp::ops::matvec(A, xn, m);
+                const auto vm = openhp::ops::vecmat(xm, A, m);
+                for (std::size_t i = 0; i < M; ++i) CHECK(double(mv.data()[i]) == want_mv[i]);
+                for (std::size_t j = 0; j < N; ++j) CHECK(double(vm.data()[j]) == want_vm[j]);
+            }
         }
     }
 
