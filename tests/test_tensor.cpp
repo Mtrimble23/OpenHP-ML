@@ -68,6 +68,31 @@ int main() {
     try { Tensor<float> huge({SIZE_MAX, 2}); } catch (const std::length_error&) { threw = true; }
     CHECK(threw);
 
+    // from_blob: a tensor over memory it doesn't own. Nothing is copied, and
+    // nothing is freed (AddressSanitizer would catch a free of this stack array).
+    {
+        float buf[6] = {0, 1, 2, 3, 4, 5};
+        auto b = Tensor<float>::from_blob(buf, {2, 3});
+        CHECK(b.data() == buf && !b.storage()->owns_data());
+        CHECK(b.is_contiguous() && b({1, 2}) == 5.0f);
+        b({0, 1}) = 10.0f;  // writes go straight to buf
+        CHECK(buf[1] == 10.0f);
+        auto bt = b.transpose(0, 1);  // views of borrowed memory work as usual
+        CHECK(bt.shares_storage(b) && bt({2, 1}) == 5.0f);
+        auto bc = b.clone();  // a clone owns its own copy
+        CHECK(bc.storage()->owns_data() && bc.data() != buf && bc({0, 1}) == 10.0f);
+    }
+
+    // from_blob over read-only memory, like model weights in flash
+    {
+        static const float kWeights[4] = {1, 2, 3, 4};
+        const auto w = Tensor<float>::from_blob(kWeights, {2, 2});
+        CHECK(w.storage()->read_only() && w.data() == kWeights);
+        CHECK(w({1, 0}) == 3.0f);
+        auto wt = w.transpose(0, 1).contiguous();  // a copy, which is writable
+        CHECK(!wt.storage()->read_only() && wt({0, 1}) == 3.0f);
+    }
+
     std::puts("test_tensor: all passed");
     return 0;
 }

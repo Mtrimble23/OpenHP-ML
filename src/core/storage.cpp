@@ -1,10 +1,11 @@
 #include "openhp/core/storage.hpp"
 
+#include <stdlib.h>
+
 #include <cstdlib>
 #include <limits>
-#include <new>
-#include <stdexcept>
-#include <utility>
+
+#include "openhp/core/error.hpp"
 
 #if defined(_WIN32)
 #include <malloc.h>
@@ -12,38 +13,43 @@
 
 namespace openhp {
 
-namespace detail {
-
-void AlignedDeleter::operator()(void* ptr) const noexcept {
-#if defined(_WIN32)
-    _aligned_free(ptr);
-#else
-    std::free(ptr);
-#endif
-}
-
-}
-
 std::shared_ptr<Storage> Storage::allocate(std::size_t nbytes, std::size_t alignment) {
     if (alignment == 0 || (alignment & (alignment - 1)) != 0) {
-        throw std::invalid_argument("Storage::allocate: alignment must be a power of two");
+        detail::fail(Error::InvalidArgument, "Storage::allocate: alignment must be a power of two");
     }
 
     std::size_t padded = nbytes == 0 ? alignment : nbytes;
     if (padded > std::numeric_limits<std::size_t>::max() - (alignment - 1)) {
-        throw std::length_error("Storage::allocate: size overflows size_t");
+        detail::fail(Error::LengthError, "Storage::allocate: size overflows size_t");
     }
     padded = (padded + alignment - 1) & ~(alignment - 1);
 
 #if defined(_WIN32)
     void* raw = _aligned_malloc(padded, alignment);
 #else
-    void* raw = std::aligned_alloc(alignment, padded);
+    void* raw = ::aligned_alloc(alignment, padded);
 #endif
-    if (!raw) throw std::bad_alloc();
+    if (!raw) detail::fail(Error::OutOfMemory, "Storage::allocate: out of memory");
 
-    std::unique_ptr<void, detail::AlignedDeleter> owned(raw);
-    return std::shared_ptr<Storage>(new Storage(std::move(owned), nbytes));
+    return std::shared_ptr<Storage>(new Storage(raw, nbytes, /*owned=*/true, /*read_only=*/false));
 }
 
+std::shared_ptr<Storage> Storage::borrow(void* data, std::size_t nbytes) {
+    return std::shared_ptr<Storage>(new Storage(data, nbytes, /*owned=*/false, /*read_only=*/false));
 }
+
+std::shared_ptr<Storage> Storage::borrow_read_only(const void* data, std::size_t nbytes) {
+    return std::shared_ptr<Storage>(
+        new Storage(const_cast<void*>(data), nbytes, /*owned=*/false, /*read_only=*/true));
+}
+
+Storage::~Storage() {
+    if (!owned_) return;
+#if defined(_WIN32)
+    _aligned_free(data_);
+#else
+    std::free(data_);
+#endif
+}
+
+} // namespace openhp

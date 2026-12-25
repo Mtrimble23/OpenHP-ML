@@ -8,7 +8,7 @@
 #include <thread>
 #include <vector>
 
-namespace openhp::detail {
+namespace openhp::parallel {
 
 class ThreadPool {
 public:
@@ -47,4 +47,4 @@ private:
     std::atomic<std::size_t> next_{0};
 };
 
-} // namespace openhp::detail
+} // namespace openhp::parallel

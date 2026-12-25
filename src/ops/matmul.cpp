@@ -1,7 +1,6 @@
-#include <stdexcept>
-
 #include "openhp/ops/matmul.hpp"
 #include "openhp/ops/gemv.hpp"
+#include "openhp/core/error.hpp"
 #include "kernels/kernels.hpp"
 
 namespace openhp::ops {
@@ -16,7 +15,7 @@ constexpr std::size_t kGpuMinWork = std::size_t{1} << 24;
 MatmulBackend resolve(MatmulBackend requested, std::size_t M, std::size_t N, std::size_t K) {
     if (requested != MatmulBackend::Auto) {
         if (!backend_available(requested)) {
-            throw std::runtime_error("matmul: requested backend is not built in or has no device");
+            detail::fail(Error::Runtime, "matmul: requested backend is not built in or has no device");
         }
         return requested;
     }
@@ -53,13 +52,13 @@ bool backend_available(MatmulBackend backend) noexcept {
 
 Tensor<float> matmul(const Tensor<float>& a, const Tensor<float>& b, MatmulBackend backend) {
     if (a.ndim() != 2 || b.ndim() != 2) {
-        throw std::invalid_argument("matmul: both inputs must be 2-D");
+        detail::fail(Error::InvalidArgument, "matmul: both inputs must be 2-D");
     }
     const std::size_t M = a.shape()[0];
     const std::size_t K = a.shape()[1];
     const std::size_t N = b.shape()[1];
     if (b.shape()[0] != K) {
-        throw std::invalid_argument("matmul: inner dimensions differ (a is M x K, b must be K x N)");
+        detail::fail(Error::InvalidArgument, "matmul: inner dimensions differ (a is M x K, b must be K x N)");
     }
 
     if (backend == MatmulBackend::Auto && (N == 1 || M == 1)) {

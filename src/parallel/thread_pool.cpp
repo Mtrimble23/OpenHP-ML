@@ -1,8 +1,8 @@
-#include "core/thread_pool.hpp"
+#include "parallel/thread_pool.hpp"
 
 #include <algorithm>
 
-namespace openhp::detail {
+namespace openhp::parallel {
 
 ThreadPool& ThreadPool::instance() {
     static ThreadPool pool(std::max(1u, std::thread::hardware_concurrency()));
@@ -86,4 +86,4 @@ void ThreadPool::run_chunks() noexcept {
     }
 }
 
-} // namespace openhp::detail
+} // namespace openhp::parallel

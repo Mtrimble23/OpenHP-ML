@@ -12,6 +12,8 @@ option(OPENHP_WITH_METAL "Build the Metal GPU backend (Apple only)" ${APPLE})
 option(OPENHP_WITH_CUDA "Build the CUDA GPU backend (needs the CUDA toolkit)" OFF)
 option(OPENHP_BUILD_BENCHMARKS "Build the benchmark executables" ON)
 option(OPENHP_ENABLE_AVX2 "x86 only: build SIMD kernels with AVX2 + FMA (the binary then needs an AVX2 CPU)" OFF)
+option(OPENHP_WITH_THREADS "Build the thread pool and multithreaded kernels (OFF for microcontrollers)" ON)
+set(OPENHP_MAX_DIMS 16 CACHE STRING "Most dimensions a Tensor can have (4-6 saves memory on microcontrollers)")
 
 # Turn on the extra languages before any target is created.
 if(OPENHP_WITH_METAL)
@@ -45,29 +47,52 @@ else()
 endif()
 
 # ---- Library ----------------------------------------------------------------
-add_library(openhp
-    src/core/storage.cpp
-    src/ops/matmul.cpp
+# Three targets, one per layer, so a microcontroller build can take only what
+# it can run:
+#   openhp_config   settings every target must agree on (header-only)
+#   openhp_kernels  layer 1: compute kernels. No heap, exceptions or threads.
+#   openhp          layers 2-3: Tensor, ops, the thread pool, GPU backends
+
+add_library(openhp_config INTERFACE)
+target_include_directories(openhp_config INTERFACE ${CMAKE_CURRENT_SOURCE_DIR}/include)
+target_compile_features(openhp_config INTERFACE cxx_std_20)
+# Changes sizeof(Tensor), so everything that includes the headers needs the
+# same value: an INTERFACE definition reaches every target that links this.
+target_compile_definitions(openhp_config INTERFACE OPENHP_MAX_DIMS=${OPENHP_MAX_DIMS})
+
+add_library(openhp_kernels STATIC
     src/kernels/cpu/matmul_naive.cpp
     src/kernels/cpu/matmul_tiled.cpp
-    src/core/thread_pool.cpp
-    src/ops/gemv.cpp
     src/kernels/cpu/matvec.cpp
     src/kernels/cpu/vecmat.cpp
 )
-add_library(openhp::openhp ALIAS openhp)
+# PUBLIC src: code built on the kernels (the library, a Pico runtime)
+# includes "kernels/kernels.hpp".
+target_include_directories(openhp_kernels PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
+target_link_libraries(openhp_kernels PUBLIC openhp_config PRIVATE openhp_warnings)
+set_target_properties(openhp_kernels PROPERTIES CXX_EXTENSIONS OFF)
 
-target_include_directories(openhp
-    PUBLIC  ${CMAKE_CURRENT_SOURCE_DIR}/include   # public headers: <openhp/...>
-    PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src       # private headers for the library only
+add_library(openhp
+    src/core/error.cpp
+    src/core/storage.cpp
+    src/ops/gemv.cpp
+    src/ops/matmul.cpp
 )
-target_compile_features(openhp PUBLIC cxx_std_20)
+add_library(openhp::openhp ALIAS openhp)
+target_include_directories(openhp PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+target_link_libraries(openhp PUBLIC openhp_config PRIVATE openhp_kernels openhp_warnings)
 set_target_properties(openhp PROPERTIES CXX_EXTENSIONS OFF)
-target_link_libraries(openhp PRIVATE openhp_warnings)
 
-# The thread pool needs the platform's thread library (pthreads on Linux).
-find_package(Threads REQUIRED)
-target_link_libraries(openhp PRIVATE Threads::Threads)
+if(OPENHP_WITH_THREADS)
+    target_sources(openhp PRIVATE
+        src/parallel/thread_pool.cpp
+        src/parallel/gemv_parallel.cpp
+    )
+    target_compile_definitions(openhp PRIVATE OPENHP_WITH_THREADS=1)
+    # The platform's thread library (pthreads on Linux).
+    find_package(Threads REQUIRED)
+    target_link_libraries(openhp PRIVATE Threads::Threads)
+endif()
 
 # ARM64 always has NEON, so nothing to turn on for Apple Silicon. On x86 the
 # default target has no AVX2, and simd.hpp falls back to scalar code unless
@@ -81,6 +106,7 @@ if(OPENHP_ENABLE_AVX2)
     set_source_files_properties(src/kernels/cpu/matvec.cpp src/kernels/cpu/vecmat.cpp
         PROPERTIES COMPILE_OPTIONS "${OPENHP_AVX2_FLAGS}")
 endif()
+
 
 if(OPENHP_WITH_METAL)
     target_sources(openhp PRIVATE src/kernels/metal/matmul_metal.mm)

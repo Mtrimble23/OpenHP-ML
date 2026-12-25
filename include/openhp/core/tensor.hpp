@@ -8,11 +8,11 @@
 #include <limits>
 #include <memory>
 #include <span>
-#include <stdexcept>
 #include <type_traits>
 #include <utility>
 
 #include "openhp/config.hpp"
+#include "openhp/core/error.hpp"
 #include "openhp/core/storage.hpp"
 
 namespace openhp {
@@ -27,14 +27,7 @@ class Tensor {
 public:
     using Dims = std::array<std::size_t, kMaxDims>;
 
-    explicit Tensor(std::span<const std::size_t> shape) {
-        if (shape.size() > kMaxDims) {
-            throw std::invalid_argument("Tensor: rank exceeds kMaxDims");
-        }
-        ndim_ = shape.size();
-        std::copy(shape.begin(), shape.end(), shape_.begin());
-        size_ = checked_numel(shape);
-        strides_ = contiguous_strides(shape_, ndim_);
+    explicit Tensor(std::span<const std::size_t> shape) : Tensor(shape, NoStorage{}) {
         storage_ = Storage::allocate(checked_nbytes(size_));
     }
 
@@ -50,6 +43,26 @@ public:
 
     static Tensor zeros(std::initializer_list<std::size_t> shape) {
         return zeros(std::span<const std::size_t>(shape.begin(), shape.size()));
+    }
+
+    // Contiguous tensor over memory it doesn't own
+    static Tensor from_blob(T* data, std::span<const std::size_t> shape) {
+        Tensor t(shape, NoStorage{});
+        t.storage_ = Storage::borrow(data, checked_nbytes(t.size_));
+        return t;
+    }
+    static Tensor from_blob(T* data, std::initializer_list<std::size_t> shape) {
+        return from_blob(data, std::span<const std::size_t>(shape.begin(), shape.size()));
+    }
+
+    // Same over read-only memory, such as const weights in flash.
+    static Tensor from_blob(const T* data, std::span<const std::size_t> shape) {
+        Tensor t(shape, NoStorage{});
+        t.storage_ = Storage::borrow_read_only(data, checked_nbytes(t.size_));
+        return t;
+    }
+    static Tensor from_blob(const T* data, std::initializer_list<std::size_t> shape) {
+        return from_blob(data, std::span<const std::size_t>(shape.begin(), shape.size()));
     }
 
     // ---- Element Access (Not for kernels) ----
@@ -71,7 +84,7 @@ public:
 
     // ----- Raw access and metadata ----
     T* data() noexcept { return static_cast<T*>(storage_->data()) + offset_; }
-    const T* data() const noexcept { return static_cast<const T*>(storage_->data()) + offset_; }
+    const T* data() const noexcept { return static_cast<const T*>(std::as_const(*storage_).data()) + offset_; }
 
     std::size_t ndim() const noexcept { return ndim_; }
     std::size_t size() const noexcept { return size_; }
@@ -96,7 +109,7 @@ public:
     // ---- View Data (no copies) ----
     Tensor transpose(std::size_t dim0, std::size_t dim1) const {
         if (dim0 >= ndim_ || dim1 >= ndim_) {
-            throw std::out_of_range("Tensor::transpose: dimension out of range");
+            detail::fail(Error::OutOfRange, "Tensor::transpose: dimension out of range");
         }
         Dims shape = shape_;
         Dims strides = strides_;
@@ -107,13 +120,13 @@ public:
 
     Tensor reshape(std::span<const std::size_t> new_shape) const {
         if (new_shape.size() > kMaxDims) {
-            throw std::invalid_argument("Tensor::reshape: rank exceeds kMaxDims");
+            detail::fail(Error::InvalidArgument, "Tensor::reshape: rank exceeds kMaxDims");
         }
         if (checked_numel(new_shape) != size_) {
-            throw std::invalid_argument("Tensor::reshape: element count must not change");
+            detail::fail(Error::InvalidArgument, "Tensor::reshape: element count must not change");
         }
         if (!is_contiguous()) {
-            throw std::logic_error("Tensor::reshape: tensor is not contiguous; call contiguous() first");
+            detail::fail(Error::LogicError, "Tensor::reshape: tensor is not contiguous; call contiguous() first");
         }
         Dims shape{};
         std::copy(new_shape.begin(), new_shape.end(), shape.begin());
@@ -156,6 +169,17 @@ private:
     std::size_t size_ = 0;
     std::size_t offset_ = 0;
 
+    struct NoStorage {};
+    Tensor(std::span<const std::size_t> shape, NoStorage) {
+        if (shape.size() > kMaxDims) {
+            detail::fail(Error::InvalidArgument, "Tensor: rank exceeds kMaxDims");
+        }
+        ndim_ = shape.size();
+        std::copy(shape.begin(), shape.end(), shape_.begin());
+        size_ = checked_numel(shape);
+        strides_ = contiguous_strides(shape_, ndim_);
+    }
+
     Tensor(std::shared_ptr<Storage> storage, const Dims& shape, const Dims& strides,
            std::size_t ndim, std::size_t offset, std::size_t size) noexcept
         : storage_(std::move(storage)), shape_(shape), strides_(strides), 
@@ -175,7 +199,7 @@ private:
         std::size_t n = 1;
         for (std::size_t d : shape) {
             if (d != 0 && n > std::numeric_limits<std::size_t>::max() / d) {
-                throw std::length_error("Tensor: element count overflows size_t");
+                detail::fail(Error::LengthError, "Tensor: element count overflows size_t");
             }
             n *= d;
         }
@@ -184,7 +208,7 @@ private:
 
     static std::size_t checked_nbytes(std::size_t count) {
         if (count > std::numeric_limits<std::size_t>::max() / sizeof(T)) {
-            throw std::length_error("Tensor: byte size overflows size_t");
+            detail::fail(Error::LengthError, "Tensor: byte size overflows size_t");
         }
         return count * sizeof(T);
     }

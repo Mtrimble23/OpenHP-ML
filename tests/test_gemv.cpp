@@ -110,6 +110,21 @@ int main() {
         }
     }
 
+    // Weights in read-only memory (like flash on a microcontroller), wrapped
+    // with from_blob: no copy, including the transposed no-copy path.
+    {
+        static const float kW[6] = {1, 2, 3, 4, 5, 6};  // 2 x 3
+        const auto W = Tensor<float>::from_blob(kW, {2, 3});
+        auto x3 = Tensor<float>::zeros({3});
+        x3.data()[0] = 1.0f; x3.data()[1] = 1.0f; x3.data()[2] = 1.0f;
+        const auto y = openhp::ops::matvec(W, x3);  // row sums: 6, 15
+        CHECK(y.data()[0] == 6.0f && y.data()[1] == 15.0f);
+        auto x2 = Tensor<float>::zeros({2});
+        x2.data()[0] = 1.0f; x2.data()[1] = 1.0f;
+        const auto yt = openhp::ops::matvec(W.transpose(0, 1), x2);  // column sums: 5, 7, 9
+        CHECK(yt.data()[0] == 5.0f && yt.data()[1] == 7.0f && yt.data()[2] == 9.0f);
+    }
+
     // Transposed views take the no-copy path through the other kernel.
     {
         auto W = random_tensor({300, 200}, rng);
