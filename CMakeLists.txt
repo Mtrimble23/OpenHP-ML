@@ -65,6 +65,7 @@ add_library(openhp_kernels STATIC
     src/kernels/cpu/matmul_tiled.cpp
     src/kernels/cpu/matvec.cpp
     src/kernels/cpu/vecmat.cpp
+    src/capi/kernels_c.cpp
 )
 # PUBLIC src: code built on the kernels (the library, a Pico runtime)
 # includes "kernels/kernels.hpp".

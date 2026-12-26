@@ -1,0 +1,16 @@
+# Raw bindings to the C++ kernels. "-sys" is the Rust naming convention for
+# a crate that builds and links native code and only declares its functions;
+# the safe API lives in the `openhp` crate.
+[package]
+name = "openhp-sys"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+links = "openhp_kernels"
+build = "build.rs"
+
+[features]
+avx2 = []
+
+[build-dependencies]
+cc = "1"

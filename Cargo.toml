@@ -1,0 +1,10 @@
+# Rust side of OpenHP-ML. The C++ kernels stay in src/kernels and are
+# compiled by crates/openhp-sys; everything above them is Rust.
+[workspace]
+resolver = "3"
+members = ["crates/openhp-sys", "crates/openhp"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
