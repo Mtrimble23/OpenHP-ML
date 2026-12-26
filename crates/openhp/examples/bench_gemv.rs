@@ -32,9 +32,13 @@ fn main() -> Result<(), openhp::Error> {
         (GemvMethod::Scalar, "scalar"),
         (GemvMethod::Simd, "simd"),
         (GemvMethod::RegisterBlocked, "blocked"),
-        (GemvMethod::Multithreaded, "threaded*"),
+        (GemvMethod::Multithreaded, "threaded"),
     ];
-    println!("SIMD backend: {}   (*threaded = blocked until phase 2)", openhp::simd_backend());
+    println!(
+        "SIMD backend: {}   threads: {} (set OPENHP_NUM_THREADS to change)",
+        openhp::simd_backend(),
+        openhp::runtime::ThreadPool::global().threads()
+    );
     print!("{:<8} {:<7}", "n", "op");
     for (_, name) in methods {
         print!(" {name:>17}");

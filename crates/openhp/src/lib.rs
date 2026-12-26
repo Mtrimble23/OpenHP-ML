@@ -4,16 +4,18 @@ extern crate alloc;
 
 mod element;
 mod error;
+mod kernels;
 mod storage;
 mod tensor;
 
 pub mod ops;
+#[cfg(feature = "std")]
+pub mod runtime;
 
 pub use element::Element;
 pub use error::{Error, Result};
 pub use tensor::{MAX_DIMS, Tensor};
 
 pub fn simd_backend() -> &'static str {
-    let name = unsafe { core::ffi::CStr::from_ptr(openhp_sys::openhp_simd_backend()) };
-    name.to_str().unwrap_or("unknown")
+    kernels::simd_backend()
 }

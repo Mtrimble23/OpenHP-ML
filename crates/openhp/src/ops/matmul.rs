@@ -1,9 +1,7 @@
 //! Matrix-matrix product.
 
-use openhp_sys as sys;
-
 use super::gemv::{GemvMethod, matvec, vecmat};
-use crate::{Error, Result, Tensor};
+use crate::{Error, Result, Tensor, kernels};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum MatmulBackend {
@@ -37,10 +35,6 @@ pub fn matmul(a: &Tensor<f32>, b: &Tensor<f32>, backend: MatmulBackend) -> Resul
     let mut c = Tensor::zeros(&[m, n])?;
     let (ad, bd) = (a.as_slice().expect("contiguous"), b.as_slice().expect("contiguous"));
     let cd = c.as_mut_slice();
-    let kernel = match backend {
-        MatmulBackend::CpuNaive => sys::openhp_matmul_naive_f32,
-        MatmulBackend::Auto | MatmulBackend::CpuTiled => sys::openhp_matmul_tiled_f32,
-    };
-    unsafe { kernel(ad.as_ptr(), bd.as_ptr(), cd.as_mut_ptr(), m, n, k) };
+    kernels::matmul(backend != MatmulBackend::CpuNaive, ad, bd, cd, m, n, k);
     Ok(c)
 }

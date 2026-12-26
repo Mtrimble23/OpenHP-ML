@@ -1,7 +1,6 @@
 //! Matrix-vector products (GEMV): `y = A x` and `y = x A`.
 
-use openhp_sys as sys;
-
+use crate::kernels::{self, Technique};
 use crate::{Error, Result, Tensor};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -14,25 +13,41 @@ pub enum GemvMethod {
     Multithreaded,
 }
 
-type Kernel = unsafe extern "C" fn(*const f32, *const f32, *mut f32, usize, usize);
+const THREAD_MIN_WORK: usize = 1 << 18;
 
-fn matvec_kernel(method: GemvMethod) -> Kernel {
-    match method {
-        GemvMethod::Scalar => sys::openhp_matvec_scalar_f32,
-        GemvMethod::Simd => sys::openhp_matvec_simd_f32,
-        GemvMethod::Auto | GemvMethod::RegisterBlocked | GemvMethod::Multithreaded => {
-            sys::openhp_matvec_blocked_f32
+impl GemvMethod {
+    fn resolve(self, work: usize) -> Self {
+        match self {
+            GemvMethod::Auto if cfg!(feature = "std") && work >= THREAD_MIN_WORK => {
+                GemvMethod::Multithreaded
+            }
+            GemvMethod::Auto => GemvMethod::RegisterBlocked,
+            method => method,
         }
     }
 }
 
-fn vecmat_kernel(method: GemvMethod) -> Kernel {
-    match method {
-        GemvMethod::Scalar => sys::openhp_vecmat_scalar_f32,
-        GemvMethod::Simd => sys::openhp_vecmat_simd_f32,
-        GemvMethod::Auto | GemvMethod::RegisterBlocked | GemvMethod::Multithreaded => {
-            sys::openhp_vecmat_blocked_f32
+fn run_matvec(method: GemvMethod, a: &[f32], x: &[f32], y: &mut [f32]) {
+    match method.resolve(a.len()) {
+        GemvMethod::Scalar => kernels::matvec(Technique::Scalar, a, x, y),
+        GemvMethod::Simd => kernels::matvec(Technique::Simd, a, x, y),
+        #[cfg(feature = "std")]
+        GemvMethod::Multithreaded => {
+            super::gemv_parallel::matvec(crate::runtime::ThreadPool::global(), a, x, y)
         }
+        _ => kernels::matvec(Technique::Blocked, a, x, y),
+    }
+}
+
+fn run_vecmat(method: GemvMethod, x: &[f32], a: &[f32], y: &mut [f32]) {
+    match method.resolve(a.len()) {
+        GemvMethod::Scalar => kernels::vecmat(Technique::Scalar, x, a, y),
+        GemvMethod::Simd => kernels::vecmat(Technique::Simd, x, a, y),
+        #[cfg(feature = "std")]
+        GemvMethod::Multithreaded => {
+            super::gemv_parallel::vecmat(crate::runtime::ThreadPool::global(), x, a, y)
+        }
+        _ => kernels::vecmat(Technique::Blocked, x, a, y),
     }
 }
 
@@ -44,21 +59,15 @@ pub fn matvec(a: &Tensor<f32>, x: &Tensor<f32>, method: GemvMethod) -> Result<Te
     }
 
     let x = x.contiguous();
-    let mut y = Tensor::zeros(&[m])?;
     let xs = x.as_slice().expect("contiguous");
+    let mut y = Tensor::zeros(&[m])?;
     let ys = y.as_mut_slice();
 
     if let Some(w) = a.transposed_matrix_data() {
-        debug_assert_eq!(w.len(), m * n);
-        // SAFETY: w holds N*M floats, xs N, ys M; ys is new memory, so it
-        // overlaps neither input.
-        unsafe { vecmat_kernel(method)(xs.as_ptr(), w.as_ptr(), ys.as_mut_ptr(), n, m) };
+        run_vecmat(method, xs, w, ys);
     } else {
         let a = a.contiguous();
-        let data = a.as_slice().expect("contiguous");
-        debug_assert_eq!(data.len(), m * n);
-        // SAFETY: data holds M*N floats, xs N, ys M; ys overlaps neither.
-        unsafe { matvec_kernel(method)(data.as_ptr(), xs.as_ptr(), ys.as_mut_ptr(), m, n) };
+        run_matvec(method, a.as_slice().expect("contiguous"), xs, ys);
     }
     Ok(y)
 }
@@ -71,20 +80,15 @@ pub fn vecmat(x: &Tensor<f32>, a: &Tensor<f32>, method: GemvMethod) -> Result<Te
     }
 
     let x = x.contiguous();
-    let mut y = Tensor::zeros(&[n])?;
     let xs = x.as_slice().expect("contiguous");
+    let mut y = Tensor::zeros(&[n])?;
     let ys = y.as_mut_slice();
 
     if let Some(w) = a.transposed_matrix_data() {
-        debug_assert_eq!(w.len(), m * n);
-        // SAFETY: w holds N*M floats, xs M, ys N; ys overlaps neither.
-        unsafe { matvec_kernel(method)(w.as_ptr(), xs.as_ptr(), ys.as_mut_ptr(), n, m) };
+        run_matvec(method, w, xs, ys); 
     } else {
         let a = a.contiguous();
-        let data = a.as_slice().expect("contiguous");
-        debug_assert_eq!(data.len(), m * n);
-        // SAFETY: data holds M*N floats, xs M, ys N; ys overlaps neither.
-        unsafe { vecmat_kernel(method)(xs.as_ptr(), data.as_ptr(), ys.as_mut_ptr(), m, n) };
+        run_vecmat(method, xs, a.as_slice().expect("contiguous"), ys);
     }
     Ok(y)
 }
