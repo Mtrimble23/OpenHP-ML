@@ -2,7 +2,7 @@
 
 use super::gemv::{GemvMethod, matvec, vecmat};
 use crate::kernels::{self, Gpu, InPlace};
-use crate::{Error, Result, Tensor};
+use crate::{Error, Float, Result, Tensor};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum MatmulBackend {
@@ -25,21 +25,21 @@ impl MatmulBackend {
 }
 const GPU_MIN_WORK: usize = 1 << 24;
 
-fn resolve(backend: MatmulBackend, m: usize, n: usize, k: usize) -> MatmulBackend {
+fn resolve<T: Float>(backend: MatmulBackend, m: usize, n: usize, k: usize) -> MatmulBackend {
     if backend != MatmulBackend::Auto {
         return backend;
     }
     let large = k != 0 && m.saturating_mul(n) >= GPU_MIN_WORK / k;
-    if large && Gpu::Metal.available() {
+    if large && Gpu::Metal.supports::<T>() {
         MatmulBackend::Metal
-    } else if large && Gpu::Cuda.available() {
+    } else if large && Gpu::Cuda.supports::<T>() {
         MatmulBackend::Cuda
     } else {
         MatmulBackend::CpuTiled
     }
 }
 
-pub fn matmul(a: &Tensor<f32>, b: &Tensor<f32>, backend: MatmulBackend) -> Result<Tensor<f32>> {
+pub fn matmul<T: Float>(a: &Tensor<T>, b: &Tensor<T>, backend: MatmulBackend) -> Result<Tensor<T>> {
     if a.ndim() != 2 || b.ndim() != 2 {
         return Err(Error::ShapeMismatch { op: "matmul", reason: "both inputs must be 2-D" });
     }
@@ -64,7 +64,7 @@ pub fn matmul(a: &Tensor<f32>, b: &Tensor<f32>, backend: MatmulBackend) -> Resul
     let in_place = InPlace { a: a.is_paged(), b: b.is_paged(), c: c.is_paged() };
     let (ad, bd) = (a.as_slice().expect("contiguous"), b.as_slice().expect("contiguous"));
     let cd = c.as_mut_slice();
-    match resolve(backend, m, n, k) {
+    match resolve::<T>(backend, m, n, k) {
         MatmulBackend::CpuNaive => kernels::matmul(false, ad, bd, cd, m, n, k),
         MatmulBackend::Auto | MatmulBackend::CpuTiled => kernels::matmul(true, ad, bd, cd, m, n, k),
         gpu @ (MatmulBackend::Metal | MatmulBackend::Cuda) => {

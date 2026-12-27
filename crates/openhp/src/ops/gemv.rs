@@ -1,7 +1,7 @@
 //! Matrix-vector products (GEMV): `y = A x` and `y = x A`.
 
 use crate::kernels::{self, Technique};
-use crate::{Error, Result, Tensor};
+use crate::{Error, Float, Result, Tensor};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum GemvMethod {
@@ -27,7 +27,7 @@ impl GemvMethod {
     }
 }
 
-fn run_matvec(method: GemvMethod, a: &[f32], x: &[f32], y: &mut [f32]) {
+fn run_matvec<T: Float>(method: GemvMethod, a: &[T], x: &[T], y: &mut [T]) {
     match method.resolve(a.len()) {
         GemvMethod::Scalar => kernels::matvec(Technique::Scalar, a, x, y),
         GemvMethod::Simd => kernels::matvec(Technique::Simd, a, x, y),
@@ -39,7 +39,7 @@ fn run_matvec(method: GemvMethod, a: &[f32], x: &[f32], y: &mut [f32]) {
     }
 }
 
-fn run_vecmat(method: GemvMethod, x: &[f32], a: &[f32], y: &mut [f32]) {
+fn run_vecmat<T: Float>(method: GemvMethod, x: &[T], a: &[T], y: &mut [T]) {
     match method.resolve(a.len()) {
         GemvMethod::Scalar => kernels::vecmat(Technique::Scalar, x, a, y),
         GemvMethod::Simd => kernels::vecmat(Technique::Simd, x, a, y),
@@ -51,7 +51,7 @@ fn run_vecmat(method: GemvMethod, x: &[f32], a: &[f32], y: &mut [f32]) {
     }
 }
 
-pub fn matvec(a: &Tensor<f32>, x: &Tensor<f32>, method: GemvMethod) -> Result<Tensor<f32>> {
+pub fn matvec<T: Float>(a: &Tensor<T>, x: &Tensor<T>, method: GemvMethod) -> Result<Tensor<T>> {
     check_ranks("matvec", a, x)?;
     let (m, n) = (a.shape()[0], a.shape()[1]);
     if x.shape()[0] != n {
@@ -72,7 +72,7 @@ pub fn matvec(a: &Tensor<f32>, x: &Tensor<f32>, method: GemvMethod) -> Result<Te
     Ok(y)
 }
 
-pub fn vecmat(x: &Tensor<f32>, a: &Tensor<f32>, method: GemvMethod) -> Result<Tensor<f32>> {
+pub fn vecmat<T: Float>(x: &Tensor<T>, a: &Tensor<T>, method: GemvMethod) -> Result<Tensor<T>> {
     check_ranks("vecmat", a, x)?;
     let (m, n) = (a.shape()[0], a.shape()[1]);
     if x.shape()[0] != m {
@@ -93,7 +93,7 @@ pub fn vecmat(x: &Tensor<f32>, a: &Tensor<f32>, method: GemvMethod) -> Result<Te
     Ok(y)
 }
 
-fn check_ranks(op: &'static str, a: &Tensor<f32>, x: &Tensor<f32>) -> Result<()> {
+fn check_ranks<T: Float>(op: &'static str, a: &Tensor<T>, x: &Tensor<T>) -> Result<()> {
     if a.ndim() != 2 || x.ndim() != 1 {
         return Err(Error::ShapeMismatch { op, reason: "the matrix must be 2-D and the vector 1-D" });
     }

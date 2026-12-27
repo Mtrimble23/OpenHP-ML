@@ -15,6 +15,7 @@ pub enum Error {
     ShapeMismatch { op: &'static str, reason: &'static str },
     BackendUnavailable { backend: &'static str },
     Backend { backend: &'static str, reason: &'static str },
+    UnsupportedType { backend: &'static str, dtype: &'static str },
 }
 
 impl fmt::Display for Error {
@@ -39,6 +40,9 @@ impl fmt::Display for Error {
                 write!(f, "the {backend} is not built in or has no GPU here")
             }
             Error::Backend { backend, reason } => write!(f, "{backend}: {reason}"),
+            Error::UnsupportedType { backend, dtype } => {
+                write!(f, "the {backend} backend has no {dtype} kernel")
+            }
         }
     }
 }

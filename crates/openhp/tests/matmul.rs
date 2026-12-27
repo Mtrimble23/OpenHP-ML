@@ -50,10 +50,10 @@ fn transposed_inputs() {
 
 #[test]
 fn empty_dimensions() {
-    let c = matmul(&Tensor::zeros(&[3, 0]).unwrap(), &Tensor::zeros(&[0, 4]).unwrap(), MatmulBackend::Auto)
+    let c = matmul(&Tensor::<f32>::zeros(&[3, 0]).unwrap(), &Tensor::zeros(&[0, 4]).unwrap(), MatmulBackend::Auto)
         .unwrap();
     assert_eq!(c.to_vec(), [0.0; 12]);
-    let e = matmul(&Tensor::zeros(&[0, 5]).unwrap(), &Tensor::zeros(&[5, 2]).unwrap(), MatmulBackend::Auto)
+    let e = matmul(&Tensor::<f32>::zeros(&[0, 5]).unwrap(), &Tensor::zeros(&[5, 2]).unwrap(), MatmulBackend::Auto)
         .unwrap();
     assert!(e.is_empty());
 }

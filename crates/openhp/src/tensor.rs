@@ -238,7 +238,7 @@ impl<T: Element> Tensor<T> {
     }
 }
 
-impl Tensor<f32> {
+impl <T: crate::Float> Tensor<T> {
     pub fn matmul(&self, other: &Self) -> Result<Self> {
         crate::ops::matmul(self, other, crate::ops::MatmulBackend::Auto)
     }

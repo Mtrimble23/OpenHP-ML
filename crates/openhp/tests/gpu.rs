@@ -77,9 +77,9 @@ fn in_place_and_copied_matrices_mix() {
 #[test]
 fn gpus_handle_empty_dimensions() {
     for gpu in available_gpus() {
-        let c = matmul(&Tensor::zeros(&[3, 0]).unwrap(), &Tensor::zeros(&[0, 4]).unwrap(), gpu).unwrap();
+        let c = matmul(&Tensor::<f32>::zeros(&[3, 0]).unwrap(), &Tensor::zeros(&[0, 4]).unwrap(), gpu).unwrap();
         assert_eq!(c.to_vec(), [0.0; 12], "{gpu:?}: K = 0 gives zeros");
-        let e = matmul(&Tensor::zeros(&[0, 5]).unwrap(), &Tensor::zeros(&[5, 2]).unwrap(), gpu).unwrap();
+        let e = matmul(&Tensor::<f32>::zeros(&[0, 5]).unwrap(), &Tensor::zeros(&[5, 2]).unwrap(), gpu).unwrap();
         assert!(e.is_empty(), "{gpu:?}");
     }
 }
