@@ -1,6 +1,10 @@
 //! Safe wrapper over the C++ kernels: the only place the crate class them.
 
+use core::ffi::{CStr, c_char};
+
 use openhp_sys as sys;
+
+use crate::{Error, Result};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub (crate) enum Technique {
@@ -79,4 +83,48 @@ pub(crate) fn matvec_row_block() -> usize {
 #[cfg_attr(not(feature = "std"), allow(dead_code))]
 pub(crate) fn vecmat_row_block() -> usize {
     sys::openhp_vecmat_row_block()
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Gpu {
+    Metal,
+    Cuda,
+}
+
+impl Gpu {
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Gpu::Metal => "Metal",
+            Gpu::Cuda => "CUDA",
+        }
+    }
+
+    pub(crate) fn available(self) -> bool {
+        match self {
+            Gpu::Metal => sys::openhp_metal_available() != 0,
+            Gpu::Cuda => sys::openhp_cuda_available() != 0,
+        }
+    }
+}
+
+pub(crate) fn matmul_gpu(
+    gpu: Gpu, a: &[f32], b: &[f32], c: &mut [f32], m: usize, n: usize, k: usize,
+) -> Result<()> {
+    assert!(a.len() == m * k && b.len() == k * n && c.len() == m * n, "matmul: matrix sizes");
+    let kernel = match gpu {
+        Gpu::Metal => sys::openhp_matmul_metal_f32,
+        Gpu::Cuda => sys::openhp_matmul_cuda_f32,
+    };
+    let mut reason: *const c_char = core::ptr::null();
+    let status = unsafe { kernel(a.as_ptr(), b.as_ptr(), c.as_mut_ptr(), m, n, k, &mut reason) };
+    let backend = gpu.name();
+    match status {
+        sys::OPENHP_OK => Ok(()),
+        sys::OPENHP_ERR_UNAVAILABLE => Err(Error::BackendUnavailable { backend }),
+        _ if reason.is_null() => Err(Error::Backend { backend, reason: "unknown error" }),
+        _ => {
+            let text: &'static CStr = unsafe {CStr::from_ptr(reason) };
+            Err(Error::Backend { backend, reason: text.to_str().unwrap_or("unknown error") })
+        }
+    }
 }

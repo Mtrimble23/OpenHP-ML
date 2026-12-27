@@ -108,6 +108,7 @@ if(OPENHP_ENABLE_AVX2)
         PROPERTIES COMPILE_OPTIONS "${OPENHP_AVX2_FLAGS}")
 endif()
 
+target_sources(openhp PRIVATE src/capi/gpu_stubs.cpp)
 
 if(OPENHP_WITH_METAL)
     target_sources(openhp PRIVATE src/kernels/metal/matmul_metal.mm)

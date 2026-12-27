@@ -1,7 +1,8 @@
 //! Matrix-matrix product.
 
 use super::gemv::{GemvMethod, matvec, vecmat};
-use crate::{Error, Result, Tensor, kernels};
+use crate::kernels::{self, Gpu};
+use crate::{Error, Result, Tensor};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum MatmulBackend {
@@ -9,6 +10,33 @@ pub enum MatmulBackend {
     Auto,
     CpuNaive,
     CpuTiled,
+    Metal,
+    Cuda,
+}
+
+impl MatmulBackend {
+    pub fn available(self) -> bool {
+        match self {
+            MatmulBackend::Metal => Gpu::Metal.available(),
+            MatmulBackend::Cuda => Gpu::Cuda.available(),
+            MatmulBackend::Auto | MatmulBackend::CpuNaive | MatmulBackend::CpuTiled => true,
+        }
+    }
+}
+const GPU_MIN_WORK: usize = 1 << 24;
+
+fn resolve(backend: MatmulBackend, m: usize, n: usize, k: usize) -> MatmulBackend {
+    if backend != MatmulBackend::Auto {
+        return backend;
+    }
+    let large = k != 0 && m.saturating_mul(n) >= GPU_MIN_WORK / k;
+    if large && Gpu::Metal.available() {
+        MatmulBackend::Metal
+    } else if large && Gpu::Cuda.available() {
+        MatmulBackend::Cuda
+    } else {
+        MatmulBackend::CpuTiled
+    }
 }
 
 pub fn matmul(a: &Tensor<f32>, b: &Tensor<f32>, backend: MatmulBackend) -> Result<Tensor<f32>> {
@@ -35,6 +63,11 @@ pub fn matmul(a: &Tensor<f32>, b: &Tensor<f32>, backend: MatmulBackend) -> Resul
     let mut c = Tensor::zeros(&[m, n])?;
     let (ad, bd) = (a.as_slice().expect("contiguous"), b.as_slice().expect("contiguous"));
     let cd = c.as_mut_slice();
-    kernels::matmul(backend != MatmulBackend::CpuNaive, ad, bd, cd, m, n, k);
+    match resolve(backend, m, n, k) {
+        MatmulBackend::CpuNaive => kernels::matmul(false, ad, bd, cd, m, n, k),
+        MatmulBackend::Auto | MatmulBackend::CpuTiled => kernels::matmul(true, ad, bd, cd, m, n, k),
+        MatmulBackend::Metal => kernels::matmul_gpu(Gpu::Metal, ad, bd, cd, m, n, k)?,
+        MatmulBackend::Cuda => kernels::matmul_gpu(Gpu::Cuda, ad, bd, cd, m, n, k)?,
+    }
     Ok(c)
 }

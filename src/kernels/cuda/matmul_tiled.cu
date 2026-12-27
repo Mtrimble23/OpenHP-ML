@@ -1,30 +1,27 @@
+// CUDA backend: matrix multiply on NVIDIA GPUs, behind the C API in
+// include/openhp/c/gpu.h.
+//
+// No exceptions: every failure becomes a status code and a static reason
+// string (cudaGetErrorString returns static strings), because errors must
+// cross into Rust as plain values.
+
 #include <cuda_runtime.h>
 
-#include <cstdint>
+#include <algorithm>
+#include <cstddef>
 #include <limits>
-#include <stdexcept>
-#include <string>
 
-#include "kernels/kernels.hpp"
-
-namespace openhp::kernels {
+#include "openhp/c/gpu.h"
 
 namespace {
 
 constexpr unsigned kTile = 16;
 
-void check(cudaError_t status, const char* what) {
-    if (status != cudaSuccess) {
-        throw std::runtime_error(std::string("CUDA ") + what + ": " + cudaGetErrorString(status));
-    }
-}
-
-template<unsigned Tile>
+template <unsigned Tile>
 __global__ void matmul_tiled_kernel(const float* __restrict__ A,
                                     const float* __restrict__ B,
                                     float* __restrict__ C,
                                     unsigned M, unsigned N, unsigned K) {
-    // Think about making these flat
     __shared__ float As[Tile][Tile];
     __shared__ float Bs[Tile][Tile];
 
@@ -36,7 +33,6 @@ __global__ void matmul_tiled_kernel(const float* __restrict__ A,
     float sum = 0.0f;
     const unsigned tiles = (K + Tile - 1) / Tile;
     for (unsigned t = 0; t < tiles; ++t) {
-
         const unsigned a_col = t * Tile + tx;
         const unsigned b_row = t * Tile + ty;
         As[ty][tx] = (row < M && a_col < K) ? A[std::size_t{row} * K + a_col] : 0.0f;
@@ -50,56 +46,79 @@ __global__ void matmul_tiled_kernel(const float* __restrict__ A,
         __syncthreads();
     }
 
-    // write result
     if (row < M && col < N) {
         C[std::size_t{row} * N + col] = sum;
     }
 }
 
-class DeviceBuffer {
-public:
-    explicit DeviceBuffer(std::size_t count) {
-        check(cudaMalloc(reinterpret_cast<void**>(&ptr_), count * sizeof(float)), "cudaMalloc");
-    }
-    ~DeviceBuffer() { cudaFree(ptr_); }
+struct DeviceBuffer {
+    float* ptr = nullptr;
+
+    DeviceBuffer() = default;
     DeviceBuffer(const DeviceBuffer&) = delete;
     DeviceBuffer& operator=(const DeviceBuffer&) = delete;
+    ~DeviceBuffer() {
+        if (ptr != nullptr) cudaFree(ptr);
+    }
 
-    float* get() const noexcept { return ptr_; }
-
-private:
-    float* ptr_ = nullptr;
+    cudaError_t allocate(std::size_t count) {
+        return cudaMalloc(reinterpret_cast<void**>(&ptr), count * sizeof(float));
+    }
 };
 
-} // namespace
-
-bool cuda_available() noexcept {
-    int count = 0;
-    return cudaGetDeviceCount(&count) == cudaSuccess && count > 0;
+int fail(const char** reason, int status, const char* why) {
+    if (reason != nullptr) *reason = why;
+    return status;
 }
 
-void matmul_cuda_f32(const float* A, const float* B, float* C,
-                     std::size_t M, std::size_t N, std::size_t K) {
-    if (M == 0 || N == 0) return;
+int fail_cuda(const char** reason, cudaError_t error) {
+    const int status = error == cudaErrorMemoryAllocation ? OPENHP_ERR_NO_MEMORY : OPENHP_ERR_FAILED;
+    return fail(reason, status, cudaGetErrorString(error));
+}
+
+}  // namespace
+
+extern "C" int openhp_cuda_available(void) {
+    static const bool available = [] {
+        int count = 0;
+        return cudaGetDeviceCount(&count) == cudaSuccess && count > 0;
+    }();
+    return available;
+}
+
+extern "C" int openhp_matmul_cuda_f32(const float* A, const float* B, float* C,
+                                      size_t M, size_t N, size_t K, const char** reason) {
+    if (!openhp_cuda_available()) {
+        return fail(reason, OPENHP_ERR_UNAVAILABLE, "no CUDA GPU found");
+    }
+    if (M == 0 || N == 0) return OPENHP_OK;
+    if (K == 0) {
+        std::fill_n(C, M * N, 0.0f);
+        return OPENHP_OK;
+    }
 
     constexpr std::size_t kMaxDim = std::numeric_limits<unsigned>::max();
     if (M > kMaxDim || N > kMaxDim || K > kMaxDim || (M + kTile - 1) / kTile > 65535) {
-        throw std::invalid_argument("CUDA matmul: matrix too large for this kernel");
+        return fail(reason, OPENHP_ERR_TOO_LARGE, "matrix too large for this kernel");
     }
 
-    DeviceBuffer a(M * K), b(K * N), c(M * N);
-    check(cudaMemcpy(a.get(), A, M * K * sizeof(float), cudaMemcpyHostToDevice), "copy A");
-    check(cudaMemcpy(b.get(), B, K * N * sizeof(float), cudaMemcpyHostToDevice), "copy B");
+    DeviceBuffer a, b, c;
+    cudaError_t err = a.allocate(M * K);
+    if (err == cudaSuccess) err = b.allocate(K * N);
+    if (err == cudaSuccess) err = c.allocate(M * N);
+    if (err == cudaSuccess) err = cudaMemcpy(a.ptr, A, M * K * sizeof(float), cudaMemcpyHostToDevice);
+    if (err == cudaSuccess) err = cudaMemcpy(b.ptr, B, K * N * sizeof(float), cudaMemcpyHostToDevice);
+    if (err != cudaSuccess) return fail_cuda(reason, err);
 
     const dim3 threads(kTile, kTile);
     const dim3 blocks(static_cast<unsigned>((N + kTile - 1) / kTile),
                       static_cast<unsigned>((M + kTile - 1) / kTile));
     matmul_tiled_kernel<kTile><<<blocks, threads>>>(
-        a.get(), b.get(), c.get(),
+        a.ptr, b.ptr, c.ptr,
         static_cast<unsigned>(M), static_cast<unsigned>(N), static_cast<unsigned>(K));
-    check(cudaGetLastError(), "kernel launch");
 
-    check(cudaMemcpy(C, c.get(), M * N * sizeof(float), cudaMemcpyDeviceToHost), "copy C");
+    err = cudaGetLastError();
+    if (err == cudaSuccess) err = cudaMemcpy(C, c.ptr, M * N * sizeof(float), cudaMemcpyDeviceToHost);
+    if (err != cudaSuccess) return fail_cuda(reason, err);
+    return OPENHP_OK;
 }
-
-} // namespace openhp::kernels

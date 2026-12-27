@@ -8,8 +8,10 @@ rust-version.workspace = true
 [features]
 # `std` adds what needs an operating system (threads, from phase 2). Without
 # it the crate is `no_std` + `alloc`, for microcontrollers like the Pico 2 W.
-default = ["std"]
+default = ["std", "metal"]
 std = []
+metal = ["openhp-sys/metal"]
+cuda = ["openhp-sys/cuda"]
 
 [dependencies]
 openhp-sys = { path = "../openhp-sys" }

@@ -41,16 +41,6 @@ void vecmat_cols_f32(const float* OPENHP_RESTRICT x, const float* OPENHP_RESTRIC
                      std::size_t c0, std::size_t c1) noexcept;
 inline constexpr std::size_t kVecmatRowBlock = 8;
 
-#if defined(OPENHP_WITH_METAL)
-bool metal_available() noexcept;
-void matmul_metal_f32(const float* A, const float* B, float* C,
-                      std::size_t M, std::size_t N, std::size_t K);
-#endif
-
-#if defined(OPENHP_WITH_CUDA)
-bool cuda_available() noexcept;
-void matmul_cuda_f32(const float* A, const float* B, float* C,
-                     std::size_t M, std::size_t N, std::size_t K);
-#endif
+// GPU backends (Metal, CUDA) are in the C API: include/openhp/c/gpu.h
 
 } // namespace openhp::kernels

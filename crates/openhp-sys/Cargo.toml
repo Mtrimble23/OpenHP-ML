@@ -11,6 +11,8 @@ build = "build.rs"
 
 [features]
 avx2 = []
+metal = []
+cuda = []
 
 [build-dependencies]
 cc = "1"

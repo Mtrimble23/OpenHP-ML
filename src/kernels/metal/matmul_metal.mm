@@ -1,3 +1,10 @@
+// Metal backend: matrix multiply on Apple GPUs, behind the C API in
+// include/openhp/c/gpu.h. Compiled as Objective-C++ with ARC (-fobjc-arc),
+// which releases the Metal objects automatically.
+//
+// No exceptions: every failure becomes a status code and a static reason
+// string, because errors must cross into Rust as plain values.
+
 #import <Foundation/Foundation.h>
 #import <Metal/Metal.h>
 
@@ -5,12 +12,8 @@
 #include <cstdint>
 #include <cstring>
 #include <limits>
-#include <stdexcept>
-#include <string>
 
-#include "kernels/kernels.hpp"
-
-namespace openhp::kernels {
+#include "openhp/c/gpu.h"
 
 namespace {
 
@@ -32,7 +35,7 @@ kernel void matmul_tiled_f32(device const float* A      [[buffer(0)]],
                              device float*       C      [[buffer(2)]],
                              constant MatmulDims& d     [[buffer(3)]],
                              uint2 group                [[threadgroup_position_in_grid]],
-                             uint2 tid                   [[thread_position_in_threadgroup]]) {
+                             uint2 tid                  [[thread_position_in_threadgroup]]) {
     threadgroup float As[TILE][TILE];
     threadgroup float Bs[TILE][TILE];
 
@@ -71,112 +74,104 @@ struct MetalContext {
     id<MTLDevice> device = nil;
     id<MTLCommandQueue> queue = nil;
     id<MTLComputePipelineState> pipeline = nil;
+    const char* error = nullptr;
 };
 
 MetalContext create_context() {
     MetalContext ctx;
-    std::string error;
     @autoreleasepool {
         ctx.device = MTLCreateSystemDefaultDevice();
         if (ctx.device == nil) {
-            error = "no Metal GPU found";
-        } else {
-            NSError* ns_error = nil;
-            id<MTLLibrary> library = [ctx.device newLibraryWithSource:@(kShaderSource)
-                                                              options:nil
-                                                                error:&ns_error];
-            id<MTLFunction> function = [library newFunctionWithName:@"matmul_tiled_f32"];
-            if (function != nil) {
-                ctx.pipeline = [ctx.device newComputePipelineStateWithFunction:function
-                                                                         error:&ns_error];
-            }
-            ctx.queue = [ctx.device newCommandQueue];
-            if (ctx.pipeline == nil || ctx.queue == nil) {
-                error = "failed to build the matmul kernel";
-                if (ns_error != nil) {
-                    error += std::string(": ") + ns_error.localizedDescription.UTF8String;
-                }
-            }
+            ctx.error = "no Metal GPU found";
+            return ctx;
+        }
+        NSError* ns_error = nil;
+        id<MTLLibrary> library = [ctx.device newLibraryWithSource:@(kShaderSource)
+                                                          options:nil
+                                                            error:&ns_error];
+        id<MTLFunction> function = [library newFunctionWithName:@"matmul_tiled_f32"];
+        if (function != nil) {
+            ctx.pipeline = [ctx.device newComputePipelineStateWithFunction:function
+                                                                     error:&ns_error];
+        }
+        ctx.queue = [ctx.device newCommandQueue];
+        if (ctx.pipeline == nil || ctx.queue == nil) {
+            if (ns_error != nil) NSLog(@"OpenHP Metal: %@", ns_error.localizedDescription);
+            ctx.error = "failed to build the matmul kernel";
         }
     }
-    if (!error.empty()) throw std::runtime_error("Metal: " + error);
     return ctx;
 }
 
-MetalContext& context() {
-    static MetalContext ctx = create_context();
+const MetalContext& context() {
+    static const MetalContext ctx = create_context();
     return ctx;
 }
 
-} // namespace
-
-bool metal_available() noexcept {
-    try {
-        context();
-        return true;
-    } catch (...) {
-        return false;
-    }
+int fail(const char** reason, int status, const char* why) {
+    if (reason != nullptr) *reason = why;
+    return status;
 }
 
-void matmul_metal_f32(const float* A, const float* B, float* C,
-                      std::size_t M, std::size_t N, std::size_t K) {
-    if (M == 0 || N == 0) return;
+}  // namespace
+
+extern "C" int openhp_metal_available(void) {
+    return context().error == nullptr;
+}
+
+extern "C" int openhp_matmul_metal_f32(const float* A, const float* B, float* C,
+                                       size_t M, size_t N, size_t K, const char** reason) {
+    const MetalContext& ctx = context();
+    if (ctx.error != nullptr) return fail(reason, OPENHP_ERR_UNAVAILABLE, ctx.error);
+
+    if (M == 0 || N == 0) return OPENHP_OK;
     if (K == 0) {
         std::fill_n(C, M * N, 0.0f);
-        return;
+        return OPENHP_OK;
     }
 
     constexpr std::size_t kMax = std::numeric_limits<std::uint32_t>::max();
     if (M > kMax / K || K > kMax / N || M > kMax / N) {
-        throw std::invalid_argument("Metal matmul: matrix too large for 32-bit indexing");
+        return fail(reason, OPENHP_ERR_TOO_LARGE, "matrix too large for 32-bit indexing");
     }
 
-    MetalContext& ctx = context();
     const std::size_t a_bytes = M * K * sizeof(float);
     const std::size_t b_bytes = K * N * sizeof(float);
     const std::size_t c_bytes = M * N * sizeof(float);
     const MatmulDims dims{static_cast<std::uint32_t>(M), static_cast<std::uint32_t>(N),
                           static_cast<std::uint32_t>(K)};
-    
-    std::string error;
+
     @autoreleasepool {
         id<MTLBuffer> a_buf = [ctx.device newBufferWithBytes:A length:a_bytes
-                                                      options:MTLResourceStorageModeShared];
+                                                     options:MTLResourceStorageModeShared];
         id<MTLBuffer> b_buf = [ctx.device newBufferWithBytes:B length:b_bytes
-                                                      options:MTLResourceStorageModeShared];
+                                                     options:MTLResourceStorageModeShared];
         id<MTLBuffer> c_buf = [ctx.device newBufferWithLength:c_bytes
                                                       options:MTLResourceStorageModeShared];
         if (a_buf == nil || b_buf == nil || c_buf == nil) {
-            error = "buffer allocation failed";
-        } else {
-            id<MTLCommandBuffer> cmd = [ctx.queue commandBuffer];
-            id<MTLComputeCommandEncoder> enc = [cmd computeCommandEncoder];
-            [enc setComputePipelineState:ctx.pipeline];
-            [enc setBuffer:a_buf offset:0 atIndex:0];
-            [enc setBuffer:b_buf offset:0 atIndex:1];
-            [enc setBuffer:c_buf offset:0 atIndex:2];
-            [enc setBytes:&dims length:sizeof(dims) atIndex:3];
-
-            const MTLSize groups = MTLSizeMake((N + kTile - 1) / kTile, (M + kTile - 1) / kTile, 1);
-            const MTLSize threads = MTLSizeMake(kTile, kTile, 1);
-            [enc dispatchThreadgroups:groups threadsPerThreadgroup:threads];
-            [enc endEncoding];
-
-            [cmd commit];
-            [cmd waitUntilCompleted];
-
-            if (cmd.status == MTLCommandBufferStatusError) {
-                error = "kernel failed";
-                if (cmd.error != nil) {
-                    error += std::string(": ") + cmd.error.localizedDescription.UTF8String;
-                }
-            } else {
-                std::memcpy(C, c_buf.contents, c_bytes);
-            }
+            return fail(reason, OPENHP_ERR_NO_MEMORY, "GPU buffer allocation failed");
         }
-    }
-    if (!error.empty()) throw std::runtime_error("Metal matmul: " + error);
-}
 
-} // namespace openhp::kernels
+        id<MTLCommandBuffer> cmd = [ctx.queue commandBuffer];
+        id<MTLComputeCommandEncoder> enc = [cmd computeCommandEncoder];
+        [enc setComputePipelineState:ctx.pipeline];
+        [enc setBuffer:a_buf offset:0 atIndex:0];
+        [enc setBuffer:b_buf offset:0 atIndex:1];
+        [enc setBuffer:c_buf offset:0 atIndex:2];
+        [enc setBytes:&dims length:sizeof(dims) atIndex:3];
+
+        const MTLSize groups = MTLSizeMake((N + kTile - 1) / kTile, (M + kTile - 1) / kTile, 1);
+        const MTLSize threads = MTLSizeMake(kTile, kTile, 1);
+        [enc dispatchThreadgroups:groups threadsPerThreadgroup:threads];
+        [enc endEncoding];
+
+        [cmd commit];
+        [cmd waitUntilCompleted];
+
+        if (cmd.status == MTLCommandBufferStatusError) {
+            return fail(reason, OPENHP_ERR_FAILED, "the matmul kernel failed on the GPU");
+        }
+        std::memcpy(C, c_buf.contents, c_bytes);
+    }
+    return OPENHP_OK;
+}

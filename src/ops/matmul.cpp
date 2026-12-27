@@ -2,6 +2,7 @@
 #include "openhp/ops/gemv.hpp"
 #include "openhp/core/error.hpp"
 #include "kernels/kernels.hpp"
+#include "openhp/c/gpu.h"
 
 namespace openhp::ops {
 
@@ -35,17 +36,9 @@ bool backend_available(MatmulBackend backend) noexcept {
         case MatmulBackend::CpuTiled:
             return true;
         case MatmulBackend::Metal:
-#if defined(OPENHP_WITH_METAL)
-            return kernels::metal_available();
-#else
-            return false;
-#endif
+            return openhp_metal_available() != 0;
         case MatmulBackend::Cuda:
-#if defined(OPENHP_WITH_CUDA)
-            return kernels::cuda_available();
-#else
-            return false;
-#endif
+            return openhp_cuda_available() != 0;
     }
     return false;
 }
@@ -71,7 +64,8 @@ Tensor<float> matmul(const Tensor<float>& a, const Tensor<float>& b, MatmulBacke
 
     Tensor<float> C({M, N});
 
-    switch(resolve(backend, M, N, K)) {
+    const MatmulBackend resolved = resolve(backend, M, N, K);
+    switch(resolved) {
         case MatmulBackend::CpuNaive:
             kernels::matmul_naive_f32(A.data(), B.data(), C.data(), M, N, K);
             break;
@@ -80,15 +74,15 @@ Tensor<float> matmul(const Tensor<float>& a, const Tensor<float>& b, MatmulBacke
             kernels::matmul_tiled_f32(A.data(), B.data(), C.data(), M, N, K);
             break;
         case MatmulBackend::Metal:
-#if defined(OPENHP_WITH_METAL)
-            kernels::matmul_metal_f32(A.data(), B.data(), C.data(), M, N, K);
-#endif
+        case MatmulBackend::Cuda: {
+            const bool metal = resolved == MatmulBackend::Metal;
+            const auto run = metal ? openhp_matmul_metal_f32 : openhp_matmul_cuda_f32;
+            const char* reason = "unknown error";
+            if (run(A.data(), B.data(), C.data(), M, N, K, &reason) != OPENHP_OK) {
+                detail::fail(Error::Runtime, reason);
+            }
             break;
-        case MatmulBackend::Cuda:
-#if defined(OPENHP_WITH_CUDA)
-            kernels::matmul_cuda_f32(A.data(), B.data(), C.data(), M, N, K);
-#endif
-            break;
+        }
     }
     return C;
 }

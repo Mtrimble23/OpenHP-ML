@@ -13,6 +13,8 @@ pub enum Error {
     DimOutOfRange { dim: usize, ndim: usize },
     NotContiguous { op: &'static str },
     ShapeMismatch { op: &'static str, reason: &'static str },
+    BackendUnavailable { backend: &'static str },
+    Backend { backend: &'static str, reason: &'static str },
 }
 
 impl fmt::Display for Error {
@@ -33,6 +35,10 @@ impl fmt::Display for Error {
                 write!(f, "{op}: tensor is not contiguous; call contiguous() first")
             }
             Error::ShapeMismatch { op, reason } => write!(f, "{op}: {reason}"),
+            Error::BackendUnavailable { backend } => {
+                write!(f, "the {backend} is not built in or has no GPU here")
+            }
+            Error::Backend { backend, reason } => write!(f, "{backend}: {reason}"),
         }
     }
 }
