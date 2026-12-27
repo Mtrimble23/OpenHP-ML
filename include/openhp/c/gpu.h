@@ -17,13 +17,19 @@ extern "C" {
 #define OPENHP_ERR_NO_MEMORY 3
 #define OPENHP_ERR_FAILED 4
 
+#define OPENHP_IN_PLACE_A 1u
+#define OPENHP_IN_PLACE_B 2u
+#define OPENHP_IN_PLACE_C 4u
+
 int openhp_metal_available(void);
 int openhp_cuda_available(void);
 
 int openhp_matmul_metal_f32(const float* A, const float* B, float* C,
-                            size_t M, size_t N, size_t K, const char** reason);
+                            size_t M, size_t N, size_t K, unsigned in_place,
+                            const char** reason);
 int openhp_matmul_cuda_f32(const float* A, const float* B, float* C,
-                           size_t M, size_t N, size_t K, const char** reason);
+                           size_t M, size_t N, size_t K, unsigned in_place,
+                           const char** reason);
 
 #ifdef __cplusplus
 } /* extern "C" */

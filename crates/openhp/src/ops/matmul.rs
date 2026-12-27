@@ -1,7 +1,7 @@
 //! Matrix-matrix product.
 
 use super::gemv::{GemvMethod, matvec, vecmat};
-use crate::kernels::{self, Gpu};
+use crate::kernels::{self, Gpu, InPlace};
 use crate::{Error, Result, Tensor};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -61,13 +61,16 @@ pub fn matmul(a: &Tensor<f32>, b: &Tensor<f32>, backend: MatmulBackend) -> Resul
 
     let (a, b) = (a.contiguous(), b.contiguous());
     let mut c = Tensor::zeros(&[m, n])?;
+    let in_place = InPlace { a: a.is_paged(), b: b.is_paged(), c: c.is_paged() };
     let (ad, bd) = (a.as_slice().expect("contiguous"), b.as_slice().expect("contiguous"));
     let cd = c.as_mut_slice();
     match resolve(backend, m, n, k) {
         MatmulBackend::CpuNaive => kernels::matmul(false, ad, bd, cd, m, n, k),
         MatmulBackend::Auto | MatmulBackend::CpuTiled => kernels::matmul(true, ad, bd, cd, m, n, k),
-        MatmulBackend::Metal => kernels::matmul_gpu(Gpu::Metal, ad, bd, cd, m, n, k)?,
-        MatmulBackend::Cuda => kernels::matmul_gpu(Gpu::Cuda, ad, bd, cd, m, n, k)?,
+        gpu @ (MatmulBackend::Metal | MatmulBackend::Cuda) => {
+            let gpu = if gpu == MatmulBackend::Metal { Gpu::Metal } else { Gpu::Cuda };
+            unsafe { kernels::matmul_gpu(gpu, ad, bd, cd, m, n, k, in_place)? }
+        }
     }
     Ok(c)
 }

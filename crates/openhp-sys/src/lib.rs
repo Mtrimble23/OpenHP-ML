@@ -1,12 +1,15 @@
 #![no_std]
 
-use core::ffi::{c_char, c_int};
+use core::ffi::{c_char, c_int, c_uint};
 
 pub const OPENHP_OK: c_int = 0;
 pub const OPENHP_ERR_UNAVAILABLE: c_int = 1;
 pub const OPENHP_ERR_TOO_LARGE: c_int = 2;
 pub const OPENHP_ERR_NO_MEMORY: c_int = 3;
 pub const OPENHP_ERR_FAILED: c_int = 4;
+pub const OPENHP_IN_PLACE_A: c_uint = 1;
+pub const OPENHP_IN_PLACE_B: c_uint = 2;
+pub const OPENHP_IN_PLACE_C: c_uint = 4;
 
 unsafe extern "C" {
     pub fn openhp_simd_backend() -> *const c_char;
@@ -36,10 +39,10 @@ unsafe extern "C" {
 
     pub fn openhp_matmul_metal_f32(
         a: *const f32, b: *const f32, c: *mut f32, m: usize, n: usize, k: usize,
-        reason: *mut *const c_char,
+        in_place: c_uint, reason: *mut *const c_char,
     ) -> c_int;
     pub fn openhp_matmul_cuda_f32(
         a: *const f32, b: *const f32, c: *mut f32, m: usize, n: usize, k: usize,
-        reason: *mut *const c_char,
+        in_place: c_uint, reason: *mut *const c_char,
     ) -> c_int;
 }

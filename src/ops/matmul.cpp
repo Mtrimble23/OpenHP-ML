@@ -78,7 +78,7 @@ Tensor<float> matmul(const Tensor<float>& a, const Tensor<float>& b, MatmulBacke
             const bool metal = resolved == MatmulBackend::Metal;
             const auto run = metal ? openhp_matmul_metal_f32 : openhp_matmul_cuda_f32;
             const char* reason = "unknown error";
-            if (run(A.data(), B.data(), C.data(), M, N, K, &reason) != OPENHP_OK) {
+            if (run(A.data(), B.data(), C.data(), M, N, K, 0u, &reason) != OPENHP_OK) {
                 detail::fail(Error::Runtime, reason);
             }
             break;

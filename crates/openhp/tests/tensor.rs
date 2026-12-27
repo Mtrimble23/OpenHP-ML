@@ -114,3 +114,13 @@ fn indexing_out_of_range_panics() {
     let t = Tensor::<f32>::zeros(&[2, 2]).unwrap();
     let _ = t[[2, 0]];
 }
+
+#[cfg(target_vendor = "apple")]
+#[test]
+fn big_buffers_are_page_aligned_on_apple() {
+    // 256 KB and up start on a 16 KB page, so Metal can use them in place.
+    let big = Tensor::<f32>::zeros(&[256, 256]).unwrap();
+    assert_eq!(big.as_slice().unwrap().as_ptr() as usize % (16 * 1024), 0);
+    let small = Tensor::<f32>::zeros(&[100, 100]).unwrap(); // 40 KB: stays 64-byte aligned
+    assert_eq!(small.as_slice().unwrap().as_ptr() as usize % 64, 0);
+}

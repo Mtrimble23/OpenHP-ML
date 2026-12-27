@@ -107,23 +107,34 @@ impl Gpu {
     }
 }
 
-pub(crate) fn matmul_gpu(
-    gpu: Gpu, a: &[f32], b: &[f32], c: &mut [f32], m: usize, n: usize, k: usize,
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct InPlace {
+    pub a: bool,
+    pub b: bool,
+    pub c: bool,
+}
+
+#[expect(clippy::too_many_arguments, reason = "mirrors the C function")]
+pub(crate) unsafe fn matmul_gpu(
+    gpu: Gpu, a: &[f32], b: &[f32], c: &mut [f32], m: usize, n: usize, k: usize, in_place: InPlace,
 ) -> Result<()> {
     assert!(a.len() == m * k && b.len() == k * n && c.len() == m * n, "matmul: matrix sizes");
     let kernel = match gpu {
         Gpu::Metal => sys::openhp_matmul_metal_f32,
         Gpu::Cuda => sys::openhp_matmul_cuda_f32,
     };
+    let flags = (if in_place.a { sys::OPENHP_IN_PLACE_A } else { 0 })
+        | (if in_place.b { sys::OPENHP_IN_PLACE_B } else { 0 })
+        | (if in_place.c { sys::OPENHP_IN_PLACE_C } else { 0 });
     let mut reason: *const c_char = core::ptr::null();
-    let status = unsafe { kernel(a.as_ptr(), b.as_ptr(), c.as_mut_ptr(), m, n, k, &mut reason) };
+    let status = unsafe { kernel(a.as_ptr(), b.as_ptr(), c.as_mut_ptr(), m, n, k, flags, &mut reason) };
     let backend = gpu.name();
     match status {
         sys::OPENHP_OK => Ok(()),
         sys::OPENHP_ERR_UNAVAILABLE => Err(Error::BackendUnavailable { backend }),
         _ if reason.is_null() => Err(Error::Backend { backend, reason: "unknown error" }),
         _ => {
-            let text: &'static CStr = unsafe {CStr::from_ptr(reason) };
+            let text: &'static CStr = unsafe { CStr::from_ptr(reason) };
             Err(Error::Backend { backend, reason: text.to_str().unwrap_or("unknown error") })
         }
     }

@@ -8,6 +8,8 @@ use crate::{Element, Error, Result};
 
 /// Alignment of owned buffers: a 64-byte cache line, and enough for any SIMD load.
 pub(crate) const ALIGN: usize = 64;
+pub(crate) const PAGE: usize = 16 * 1024;
+const PAGED_MIN_BYTES: usize = 256 * 1024;
 
 /// A zero-filled, `ALIGN`-aligned heap buffer of `len` elements.
 ///
@@ -29,8 +31,17 @@ impl<T: Element> AlignedBuf<T> {
 
     fn layout(len: usize) -> Result<Layout> {
         let bytes = len.checked_mul(size_of::<T>()).ok_or(Error::SizeOverflow)?;
-        // Allocating 0 bytes is not allowed, so always ask for at least ALIGN.
-        Layout::from_size_align(bytes.max(ALIGN), ALIGN).map_err(|_| Error::SizeOverflow)
+        let layout = if cfg!(target_vendor = "apple") && bytes >= PAGED_MIN_BYTES {
+            let size = bytes.checked_next_multiple_of(PAGE).ok_or(Error::SizeOverflow)?;
+            Layout::from_size_align(size, PAGE)
+        } else {
+            Layout::from_size_align(bytes.max(ALIGN), ALIGN)
+        };
+        layout.map_err(|_| Error::SizeOverflow)
+    }
+
+    pub(crate) fn is_paged(&self) -> bool {
+        Self::layout(self.len).is_ok_and(|layout| layout.align() == PAGE)
     }
 
     pub(crate) fn as_slice(&self) -> &[T] {
@@ -79,5 +90,9 @@ impl<T: Element> Storage<T> {
 
     pub(crate) fn is_owned(&self) -> bool {
         matches!(self, Storage::Owned(_))
+    }
+
+    pub(crate) fn is_paged(&self) -> bool {
+        matches!(self, Storage::Owned(buf) if buf.is_paged())
     }
 }

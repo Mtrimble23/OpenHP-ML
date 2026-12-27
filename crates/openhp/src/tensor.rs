@@ -98,6 +98,10 @@ impl<T: Element> Tensor<T> {
         !self.storage.is_owned()
     }
 
+    pub(crate) fn is_paged(&self) -> bool {
+        self.offset == 0 && self.is_contiguous() && self.storage.is_paged()
+    }
+
     // ---- Reading ----------------------------------------------------------------
 
     pub fn as_slice(&self) -> Option<&[T]> {

@@ -57,6 +57,24 @@ fn gpus_are_exact_on_small_integers() {
 }
 
 #[test]
+fn in_place_and_copied_matrices_mix() {
+    // Big owned tensors are used in place (Metal on a Mac); static memory and
+    // small tensors are copied. One call can have both kinds.
+    let mut rng = Rng::new(31);
+    let a = small_ints(&[600, 500], &mut rng); // 1.2 MB: in place
+    let b_data: &'static [f32] = Box::leak(small_ints(&[500, 400], &mut rng).to_vec().into_boxed_slice());
+    let b = Tensor::from_static(b_data, &[500, 400]).unwrap(); // static: copied
+    let b_owned = Tensor::from_slice(b_data, &[500, 400]).unwrap(); // 800 KB: in place
+    let small = small_ints(&[500, 20], &mut rng); // 40 KB: copied
+    for gpu in available_gpus() {
+        for (x, y) in [(&a, &b), (&a, &b_owned), (&a, &small)] {
+            let want = matmul(x, y, MatmulBackend::CpuNaive).unwrap().to_vec();
+            assert_eq!(matmul(x, y, gpu).unwrap().to_vec(), want, "{gpu:?}");
+        }
+    }
+}
+
+#[test]
 fn gpus_handle_empty_dimensions() {
     for gpu in available_gpus() {
         let c = matmul(&Tensor::zeros(&[3, 0]).unwrap(), &Tensor::zeros(&[0, 4]).unwrap(), gpu).unwrap();

@@ -87,7 +87,8 @@ extern "C" int openhp_cuda_available(void) {
 }
 
 extern "C" int openhp_matmul_cuda_f32(const float* A, const float* B, float* C,
-                                      size_t M, size_t N, size_t K, const char** reason) {
+                                      size_t M, size_t N, size_t K, unsigned,
+                                      const char** reason) {
     if (!openhp_cuda_available()) {
         return fail(reason, OPENHP_ERR_UNAVAILABLE, "no CUDA GPU found");
     }

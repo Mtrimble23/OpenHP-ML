@@ -12,6 +12,7 @@
 #include <cstdint>
 #include <cstring>
 #include <limits>
+#include <unistd.h>
 
 #include "openhp/c/gpu.h"
 
@@ -113,6 +114,23 @@ int fail(const char** reason, int status, const char* why) {
     return status;
 }
 
+id<MTLBuffer> make_buffer(id<MTLDevice> device, const float* data, std::size_t bytes,
+                          bool in_place, bool copy_in) {
+    const std::size_t page = static_cast<std::size_t>(getpagesize());
+    if (in_place && reinterpret_cast<std::uintptr_t>(data) % page == 0) {
+        const std::size_t length = (bytes + page - 1) / page * page;
+        id<MTLBuffer> buffer = [device newBufferWithBytesNoCopy:const_cast<float*>(data)
+                                                         length:length
+                                                        options:MTLResourceStorageModeShared
+                                                    deallocator:nil];
+        if (buffer != nil) return buffer;
+    }
+    if (copy_in) {
+        return [device newBufferWithBytes:data length:bytes options:MTLResourceStorageModeShared];
+    }
+    return [device newBufferWithLength:bytes options:MTLResourceStorageModeShared];
+}
+
 }  // namespace
 
 extern "C" int openhp_metal_available(void) {
@@ -120,7 +138,8 @@ extern "C" int openhp_metal_available(void) {
 }
 
 extern "C" int openhp_matmul_metal_f32(const float* A, const float* B, float* C,
-                                       size_t M, size_t N, size_t K, const char** reason) {
+                                       size_t M, size_t N, size_t K, unsigned in_place,
+                                       const char** reason) {
     const MetalContext& ctx = context();
     if (ctx.error != nullptr) return fail(reason, OPENHP_ERR_UNAVAILABLE, ctx.error);
 
@@ -142,12 +161,9 @@ extern "C" int openhp_matmul_metal_f32(const float* A, const float* B, float* C,
                           static_cast<std::uint32_t>(K)};
 
     @autoreleasepool {
-        id<MTLBuffer> a_buf = [ctx.device newBufferWithBytes:A length:a_bytes
-                                                     options:MTLResourceStorageModeShared];
-        id<MTLBuffer> b_buf = [ctx.device newBufferWithBytes:B length:b_bytes
-                                                     options:MTLResourceStorageModeShared];
-        id<MTLBuffer> c_buf = [ctx.device newBufferWithLength:c_bytes
-                                                      options:MTLResourceStorageModeShared];
+        id<MTLBuffer> a_buf = make_buffer(ctx.device, A, a_bytes, (in_place & OPENHP_IN_PLACE_A) != 0, true);
+        id<MTLBuffer> b_buf = make_buffer(ctx.device, B, b_bytes, (in_place & OPENHP_IN_PLACE_B) != 0, true);
+        id<MTLBuffer> c_buf = make_buffer(ctx.device, C, c_bytes, (in_place & OPENHP_IN_PLACE_C) != 0, false);
         if (a_buf == nil || b_buf == nil || c_buf == nil) {
             return fail(reason, OPENHP_ERR_NO_MEMORY, "GPU buffer allocation failed");
         }
@@ -171,7 +187,7 @@ extern "C" int openhp_matmul_metal_f32(const float* A, const float* B, float* C,
         if (cmd.status == MTLCommandBufferStatusError) {
             return fail(reason, OPENHP_ERR_FAILED, "the matmul kernel failed on the GPU");
         }
-        std::memcpy(C, c_buf.contents, c_bytes);
+        if (c_buf.contents != C) std::memcpy(C, c_buf.contents, c_bytes);
     }
     return OPENHP_OK;
 }
