@@ -4,9 +4,6 @@
 #include "hardware/clocks.h"
 #include "kernels/cpu/simd.hpp"
 #include "kernels/kernels.hpp"
-#include "openhp/core/error.hpp"
-#include "openhp/core/tensor.hpp"
-#include "openhp/ops/gemv.hpp"
 #include "pico/cyw43_arch.h"
 #include "pico/stdlib.h"
 
@@ -19,10 +16,6 @@ float A[kM * kN];
 float x_n[kN];
 float x_m[kM];
 float y[kN > kM ? kN : kM];
-
-void on_error(openhp::Error, const char* message) {
-    panic("OpenHP-ML error: %s", message);
-}
 
 void set_led(bool on) { cyw43_arch_gpio_put(CYW43_WL_GPIO_LED_PIN, on); }
 
@@ -68,7 +61,6 @@ int main() {
         std::printf("wireless chip (LED) init failed \n");
         return 1;
     }
-    openhp::set_error_handler(on_error);
 
     while (!stdio_usb_connected()) {
         set_led(true);
@@ -95,19 +87,6 @@ int main() {
     time_kernel("scalar", openhp::kernels::vecmat_scalar_f32, x_m, A, max_error_vecmat);
     time_kernel("simd", openhp::kernels::vecmat_simd_f32, x_m, A, max_error_vecmat);
     time_kernel("blocked", openhp::kernels::vecmat_blocked_f32, x_m, A, max_error_vecmat);
-
-    // The Tensor and ops layers, over weights in flash: `static const` puts
-    // them in flash, and from_blob wraps them without copying to RAM.
-    static const float kWeights[2 * 3] = {1, 2, 3, 4, 5, 6};
-    const auto W = openhp::Tensor<float>::from_blob(kWeights, {2, 3});
-    auto v = openhp::Tensor<float>::zeros({3});
-    v({0}) = 1.0f;
-    v({1}) = 1.0f;
-    v({2}) = 1.0f;
-    const auto row_sums = openhp::ops::matvec(W, v);
-    std::printf("ops::matvec on flash weights: [%.0f, %.0f] (expect [6, 15]), "
-                "sizeof(Tensor) = %zu bytes\n",
-                double(row_sums({0})), double(row_sums({1})), sizeof(openhp::Tensor<float>));
 
     std::printf("done\n");
     for (;;) {  // slow blink: finished
