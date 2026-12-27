@@ -22,53 +22,100 @@
 
 namespace openhp::kernels::simd {
 
+template <typename T>
+struct Scalar {
+    using V = T;
+    static constexpr std::size_t kWidth = 1;
+    static V load(const T* p) noexcept { return *p; }
+    static void store(T* p, V v) noexcept { *p = v; }
+    static V zero() noexcept { return T(0); }
+    static V broadcast(T s) noexcept { return s; }
+    static V add(V a, V b) noexcept { return a + b; }
+    static V fmadd(V acc, V a, V b) noexcept { return acc + a * b; }
+    static T hsum(V v) noexcept { return v; }
+};
+
 #if defined(OPENHP_SIMD_NEON)
 
-using vf32 = float32x4_t;
-inline constexpr std::size_t kWidth = 4;
 inline constexpr const char* kName = "NEON";
 
-inline vf32 load(const float* p) noexcept { return vld1q_f32(p); }
-inline void store(float *p, vf32 v) noexcept { vst1q_f32(p, v); }
-inline vf32 zero() noexcept { return vdupq_n_f32(0.0f); }
-inline vf32 broadcast(float s) noexcept { return vdupq_n_f32(s); }
-inline vf32 add(vf32 a, vf32 b) noexcept { return vaddq_f32(a, b); }
-inline vf32 fmadd(vf32 acc, vf32 a, vf32 b) noexcept { return vfmaq_f32(acc, a, b); }
-inline float hsum(vf32 v) noexcept { return vaddvq_f32(v); }
+template <typename T>
+struct Simd;
+
+template<>
+struct Simd<float> {
+    using V = float32x4_t;
+    static constexpr std::size_t kWidth = 4;
+    static V load(const float* p) noexcept { return vld1q_f32(p); }
+    static void store(float *p, V v) noexcept { vst1q_f32(p, v); }
+    static V zero() noexcept { return vdupq_n_f32(0.0f); }
+    static V broadcast(float s) noexcept { return vdupq_n_f32(s); }
+    static V add(V a, V b) noexcept { return vaddq_f32(a, b); }
+    static V fmadd(V acc, V a, V b) noexcept { return vfmaq_f32(acc, a, b); }
+    static float hsum(V v) noexcept { return vaddvq_f32(v); }
+};
+
+template<>
+struct Simd<double> {
+    using V = float64x2_t;
+    static constexpr std::size_t kWidth = 2;
+    static V load(const double* p) noexcept { return vld1q_f64(p); }
+    static void store(double *p, V v) noexcept { vst1q_f64(p, v); }
+    static V zero() noexcept { return vdupq_n_f64(0.0); }
+    static V broadcast(double s) noexcept { return vdupq_n_f64(s); }
+    static V add(V a, V b) noexcept { return vaddq_f64(a, b); }
+    static V fmadd(V acc, V a, V b) noexcept { return vfmaq_f64(acc, a, b); }
+    static double hsum(V v) noexcept { return vaddvq_f64(v); }
+};
 
 #elif defined(OPENHP_SIMD_AVX2)
 
-using vf32 = __m256;
-inline constexpr std::size_t kWidth = 8;
 inline constexpr const char* kName = "AVX2";
 
-inline vf32 load(const float* p) noexcept { return _mm256_loadu_ps(p); }
-inline void store (float* p, vf32 v) noexcept { _mm256_storeu_ps(p, v); }
-inline vf32 zero() noexcept { return _mm256_setzero_ps(); }
-inline vf32 broadcast(float s) noexcept { return _mm256_set1_ps(s); }
-inline vf32 add(vf32 a, vf32 b) noexcept { return _mm256_add_ps(a, b); }
-inline vf32 fmadd(vf32 acc, vf32 a, vf32 b) noexcept { return _mm256_fmadd_ps(a, b, acc); }
-inline float hsum(vf32 v) noexcept {
-    __m128 lo = _mm_add_ps(_mm256_castps256_ps128(v), _mm256_extractf128_ps(v, 1));
-    __m128 shuf = _mm_movehdup_ps(lo);
-    __m128 sums = _mm_add_ps(lo, shuf);
-    shuf = _mm_movehl_ps(shuf, sums);
-    return _mm_cvtss_f32(_mm_add_ss(sums, shuf));
-}
+template <typename T>
+struct Simd;
+
+template<>
+struct Simd<float> {
+    using V = __m256;
+    static constexpr std::size_t kWidth = 8;
+    static V load(const float* p) noexcept { return _mm256_loadu_ps(p); }
+    static void store(float* p, V v) noexcept { _mm256_storeu_ps(p, v); }
+    static V zero() noexcept { return _mm256_setzero_ps(); }
+    static V broadcast(float s) noexcept { return _mm256_set1_ps(s); }
+    static V add(V a, V b) noexcept { return _mm256_add_ps(a, b); }
+    static V fmadd(V acc, V a, V b) noexcept { return _mm256_fmadd_ps(a, b, acc); }
+    static float hsum(V v) noexcept {
+        __m128 lo = _mm_add_ps(_mm256_castps256_ps128(v), _mm256_extractf128_ps(v, 1));
+        __m128 shuf = _mm_movehdup_ps(lo);
+        __m128 sums = _mm_add_ps(lo, shuf);
+        shuf = _mm_movehl_ps(shuf, sums);
+        return _mm_cvtss_f32(_mm_add_ss(sums, shuf));
+    }
+};
+
+template<>
+struct Simd<double> {
+    using V = __m256d;
+    static constexpr std::size_t kWidth = 4;
+    static V load(const double* p) noexcept { return _mm256_loadu_pd(p); }
+    static void store(double* p, V v) noexcept { _mm256_storeu_pd(p, v); }
+    static V zero() noexcept { return _mm256_setzero_pd(); }
+    static V broadcast(double s) noexcept { return _mm256_set1_pd(s); }
+    static V add(V a, V b) noexcept { return _mm256_add_pd(a, b); }
+    static V fmadd(V acc, V a, V b) noexcept { return _mm256_fmadd_pd(a, b, acc); }
+    static double hsum(V v) noexcept {
+        __m128d lo = _mm_add_pd(_mm256_castpd256_pd128(v), _mm256_extractf128_pd(v, 1));
+        return _mm_cvtsd_f64(_mm_add_sd(lo, _mm_unpackhi_pd(lo, lo)));
+    }
+};
 
 #else
 
-using vf32 = float;
-inline constexpr std::size_t kWidth = 1;
 inline constexpr const char* kName = "scalar fallback";
 
-inline vf32 load(const float* p) noexcept { return *p; }
-inline void store(float* p, vf32 v) noexcept { *p = v; }
-inline vf32 zero() noexcept { return 0.0f; }
-inline vf32 broadcast(float s) noexcept { return s; }
-inline vf32 add(vf32 a, vf32 b) noexcept { return a + b; }
-inline vf32 fmadd(vf32 acc, vf32 a, vf32 b) noexcept { return acc + a * b; }
-inline float hsum(vf32 v) noexcept { return v; }
+template <typename T>
+struct Simd : Scalar<T> {}; 
 
 #endif
 

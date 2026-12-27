@@ -79,14 +79,14 @@ int main() {
                 openhp::kernels::simd::kName);
 
     std::printf("y = A x, A is %zu x %zu\n", kM, kN);
-    time_kernel("scalar", openhp::kernels::matvec_scalar_f32, A, x_n, max_error_matvec);
-    time_kernel("simd", openhp::kernels::matvec_simd_f32, A, x_n, max_error_matvec);
-    time_kernel("blocked", openhp::kernels::matvec_blocked_f32, A, x_n, max_error_matvec);
+    time_kernel("scalar", openhp::kernels::matvec_scalar<float>, A, x_n, max_error_matvec);
+    time_kernel("simd", openhp::kernels::matvec_simd<float>, A, x_n, max_error_matvec);
+    time_kernel("blocked", openhp::kernels::matvec_blocked<float>, A, x_n, max_error_matvec);
 
     std::printf("y = x A\n");
-    time_kernel("scalar", openhp::kernels::vecmat_scalar_f32, x_m, A, max_error_vecmat);
-    time_kernel("simd", openhp::kernels::vecmat_simd_f32, x_m, A, max_error_vecmat);
-    time_kernel("blocked", openhp::kernels::vecmat_blocked_f32, x_m, A, max_error_vecmat);
+    time_kernel("scalar", openhp::kernels::vecmat_scalar<float>, x_m, A, max_error_vecmat);
+    time_kernel("simd", openhp::kernels::vecmat_simd<float>, x_m, A, max_error_vecmat);
+    time_kernel("blocked", openhp::kernels::vecmat_blocked<float>, x_m, A, max_error_vecmat);
 
     std::printf("done\n");
     for (;;) {  // slow blink: finished

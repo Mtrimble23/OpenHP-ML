@@ -1,3 +1,8 @@
+// Vector-matrix product: y = x A
+//   x has M elements, A is M x N (row-major), y has N elements.
+//   y = sum over i of x[i] * (row i of A)
+// In BLAS this is sgemv/dgemv with a transpose.
+
 #include <algorithm>
 
 #include "kernels/cpu/simd.hpp"
@@ -7,61 +12,65 @@ namespace openhp::kernels {
 
 namespace {
 
-using namespace simd;
-
 constexpr std::size_t kRows = kVecmatRowBlock;
 
-} // namespace
+}  // namespace
 
-void vecmat_cols_f32(const float* OPENHP_RESTRICT x, const float* OPENHP_RESTRICT A,
-                     float* OPENHP_RESTRICT y, std::size_t M, std::size_t N,
-                     std::size_t c0, std::size_t c1) noexcept {
-    std::fill(y + c0, y + c1, 0.0f);
+template <typename T>
+void vecmat_cols(const T* OPENHP_RESTRICT x, const T* OPENHP_RESTRICT A,
+                 T* OPENHP_RESTRICT y, std::size_t M, std::size_t N,
+                 std::size_t c0, std::size_t c1) noexcept {
+    using S = simd::Simd<T>;
+    using V = typename S::V;
+    constexpr std::size_t W = S::kWidth;
+
+    std::fill(y + c0, y + c1, T(0));
 
     std::size_t i = 0;
     for (; i + kRows <= M; i += kRows) {
-        const float* a[kRows];
-        vf32 xv[kRows];
+        const T* a[kRows];
+        V xv[kRows];
         for (std::size_t r = 0; r < kRows; ++r) {
             a[r] = A + (i + r) * N;
-            xv[r] = broadcast(x[i + r]);
+            xv[r] = S::broadcast(x[i + r]);
         }
 
         std::size_t j = c0;
-        for (; j + kWidth <= c1; j += kWidth) {
-            vf32 acc0 = load(y + j);
-            vf32 acc1 = zero();
+        for (; j + W <= c1; j += W) {
+            V acc0 = S::load(y + j);
+            V acc1 = S::zero();
             for (std::size_t r = 0; r < kRows / 2; ++r) {
-                acc0 = fmadd(acc0, xv[r], load(a[r] + j));
-                acc1 = fmadd(acc1, xv[r + kRows / 2], load(a[r + kRows / 2] + j));
+                acc0 = S::fmadd(acc0, xv[r], S::load(a[r] + j));
+                acc1 = S::fmadd(acc1, xv[r + kRows / 2], S::load(a[r + kRows / 2] + j));
             }
-            store(y + j, add(acc0, acc1));
+            S::store(y + j, S::add(acc0, acc1));
         }
         for (; j < c1; ++j) {
-            float acc = y[j];
+            T acc = y[j];
             for (std::size_t r = 0; r < kRows; ++r) acc += x[i + r] * a[r][j];
             y[j] = acc;
-        } 
+        }
     }
 
-    for(; i < M; ++i) {
-        const vf32 xi = broadcast(x[i]);
-        const float* row = A + i * N;
+    for (; i < M; ++i) {
+        const V xi = S::broadcast(x[i]);
+        const T* row = A + i * N;
         std::size_t j = c0;
-        for (; j + kWidth <= c1; j +=kWidth) {
-            store(y + j, fmadd(load(y + j), xi, load(row + j)));
+        for (; j + W <= c1; j += W) {
+            S::store(y + j, S::fmadd(S::load(y + j), xi, S::load(row + j)));
         }
         for (; j < c1; ++j) y[j] += x[i] * row[j];
     }
 }
 
 // Scalar
-void vecmat_scalar_f32(const float* OPENHP_RESTRICT x, const float* OPENHP_RESTRICT A,
-                       float* OPENHP_RESTRICT y, std::size_t M, std::size_t N) noexcept {
-    std::fill_n(y, N, 0.0f);
+template <typename T>
+void vecmat_scalar(const T* OPENHP_RESTRICT x, const T* OPENHP_RESTRICT A,
+                   T* OPENHP_RESTRICT y, std::size_t M, std::size_t N) noexcept {
+    std::fill_n(y, N, T(0));
     for (std::size_t i = 0; i < M; ++i) {
-        const float xi = x[i];
-        const float* row = A + i * N;
+        const T xi = x[i];
+        const T* row = A + i * N;
         OPENHP_NO_VECTORIZE
         for (std::size_t j = 0; j < N; ++j) {
             y[j] += xi * row[j];
@@ -70,24 +79,38 @@ void vecmat_scalar_f32(const float* OPENHP_RESTRICT x, const float* OPENHP_RESTR
 }
 
 // SIMD
-void vecmat_simd_f32(const float* OPENHP_RESTRICT x, const float* OPENHP_RESTRICT A,
-                     float* OPENHP_RESTRICT y, std::size_t M, std::size_t N) noexcept {
-    std::fill_n(y, N, 0.0f);
+template <typename T>
+void vecmat_simd(const T* OPENHP_RESTRICT x, const T* OPENHP_RESTRICT A,
+                 T* OPENHP_RESTRICT y, std::size_t M, std::size_t N) noexcept {
+    using S = simd::Simd<T>;
+    std::fill_n(y, N, T(0));
     for (std::size_t i = 0; i < M; ++i) {
-        const vf32 xi = broadcast(x[i]);
-        const float* row = A + i * N;
+        const typename S::V xi = S::broadcast(x[i]);
+        const T* row = A + i * N;
         std::size_t j = 0;
-        for (; j + kWidth <= N; j += kWidth) {
-            store(y + j, fmadd(load(y + j), xi, load(row + j)));
+        for (; j + S::kWidth <= N; j += S::kWidth) {
+            S::store(y + j, S::fmadd(S::load(y + j), xi, S::load(row + j)));
         }
         for (; j < N; ++j) y[j] += x[i] * row[j];
     }
 }
 
 // SIMD + register blocking
-void vecmat_blocked_f32(const float* OPENHP_RESTRICT x, const float* OPENHP_RESTRICT A,
-                        float* OPENHP_RESTRICT y, std::size_t M, std::size_t N) noexcept {
-    vecmat_cols_f32(x, A, y, M, N, 0, N);
+template <typename T>
+void vecmat_blocked(const T* OPENHP_RESTRICT x, const T* OPENHP_RESTRICT A,
+                    T* OPENHP_RESTRICT y, std::size_t M, std::size_t N) noexcept {
+    vecmat_cols(x, A, y, M, N, 0, N);
 }
 
-} // namespace: openhp::kernels
+#define OPENHP_INSTANTIATE(T)                                                               \
+    template void vecmat_cols<T>(const T*, const T*, T*, std::size_t, std::size_t,          \
+                                 std::size_t, std::size_t) noexcept;                        \
+    template void vecmat_scalar<T>(const T*, const T*, T*, std::size_t, std::size_t) noexcept; \
+    template void vecmat_simd<T>(const T*, const T*, T*, std::size_t, std::size_t) noexcept;   \
+    template void vecmat_blocked<T>(const T*, const T*, T*, std::size_t, std::size_t) noexcept;
+
+OPENHP_INSTANTIATE(float)
+OPENHP_INSTANTIATE(double)
+#undef OPENHP_INSTANTIATE
+
+}  // namespace openhp::kernels

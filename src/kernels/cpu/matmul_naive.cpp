@@ -2,13 +2,12 @@
 
 namespace openhp::kernels {
 
-void matmul_naive_f32(const float* OPENHP_RESTRICT A,
-                       const float* OPENHP_RESTRICT B,
-                       float* OPENHP_RESTRICT C,
-                       std::size_t M, std::size_t N, std::size_t K) noexcept {
+template <typename T>
+void matmul_naive(const T* OPENHP_RESTRICT A, const T* OPENHP_RESTRICT B,
+                  T* OPENHP_RESTRICT C, std::size_t M, std::size_t N, std::size_t K) noexcept {
     for (std::size_t i = 0; i < M; ++i) {
         for (std::size_t j = 0; j < N; ++j) {
-            float sum = 0.0f;
+            T sum = T(0);
             for (std::size_t k = 0; k < K; ++k) {
                 sum += A[i * K + k] * B[k * N + j];
             }
@@ -17,4 +16,9 @@ void matmul_naive_f32(const float* OPENHP_RESTRICT A,
     }
 }
 
-} // namespace openhp::kernels
+template void matmul_naive<float>(const float*, const float*, float*, std::size_t, std::size_t,
+                                  std::size_t) noexcept;
+template void matmul_naive<double>(const double*, const double*, double*, std::size_t,
+                                   std::size_t, std::size_t) noexcept;
+
+}  // namespace openhp::kernels
