@@ -67,6 +67,8 @@ add_library(openhp_kernels STATIC
     src/kernels/cpu/matmul_tiled.cpp
     src/kernels/cpu/matvec.cpp
     src/kernels/cpu/vecmat.cpp
+    src/kernels/cpu/elementwise.cpp
+    src/kernels/cpu/reduce.cpp
     src/capi/kernels_c.cpp          # C API: include/openhp/c/kernels.h
     src/capi/gpu_stubs.cpp          # stand-ins for GPU backends that are off
 )

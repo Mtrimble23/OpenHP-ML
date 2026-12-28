@@ -11,6 +11,26 @@ pub const OPENHP_IN_PLACE_A: c_uint = 1;
 pub const OPENHP_IN_PLACE_B: c_uint = 2;
 pub const OPENHP_IN_PLACE_C: c_uint = 4;
 
+pub const OPENHP_BINARY_ADD: c_int = 0;
+pub const OPENHP_BINARY_SUB: c_int = 1;
+pub const OPENHP_BINARY_MUL: c_int = 2;
+pub const OPENHP_BINARY_DIV: c_int = 3;
+pub const OPENHP_BINARY_MAX: c_int = 4;
+pub const OPENHP_BINARY_MIN: c_int = 5;
+
+pub const OPENHP_UNARY_NEG: c_int = 0;
+pub const OPENHP_UNARY_ABS: c_int = 1;
+pub const OPENHP_UNARY_EXP: c_int = 2;
+pub const OPENHP_UNARY_LOG: c_int = 3;
+pub const OPENHP_UNARY_SQRT: c_int = 4;
+pub const OPENHP_UNARY_TANH: c_int = 5;
+pub const OPENHP_UNARY_SIGMOID: c_int = 6;
+pub const OPENHP_UNARY_RELU: c_int = 7;
+
+pub const OPENHP_REDUCE_SUM: c_int = 0;
+pub const OPENHP_REDUCE_MAX: c_int = 1;
+pub const OPENHP_REDUCE_MIN: c_int = 2;
+
 unsafe extern "C" {
     pub fn openhp_simd_backend() -> *const c_char;
 
@@ -36,6 +56,10 @@ unsafe extern "C" {
         x: *const f32, a: *const f32, y: *mut f32, m: usize, n: usize, c0: usize, c1: usize,
     );
 
+    pub fn openhp_binary_f32(op: c_int, a: *const f32, sa: usize, b: *const f32, sb: usize, out: *mut f32, n: usize);
+    pub fn openhp_unary_f32(op: c_int, x: *const f32, y: *mut f32, n: usize);
+    pub fn openhp_reduce_f32(op: c_int, x: *const f32, outer: usize, n: usize, inner: usize, out: *mut f32);
+
     // ---- f64 ----------------------------------------------------------------
 
     pub fn openhp_matmul_naive_f64(a: *const f64, b: *const f64, c: *mut f64, m: usize, n: usize, k: usize);
@@ -54,6 +78,10 @@ unsafe extern "C" {
     pub fn openhp_vecmat_cols_f64(
         x: *const f64, a: *const f64, y: *mut f64, m: usize, n: usize, c0: usize, c1: usize,
     );
+
+    pub fn openhp_binary_f64(op: c_int, a: *const f64, sa: usize, b: *const f64, sb: usize, out: *mut f64, n: usize);
+    pub fn openhp_unary_f64(op: c_int, x: *const f64, y: *mut f64, n: usize);
+    pub fn openhp_reduce_f64(op: c_int, x: *const f64, outer: usize, n: usize, inner: usize, out: *mut f64);
 
     // ---- GPU (f32 only) -----------------------------------------------------
 

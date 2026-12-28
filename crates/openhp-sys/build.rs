@@ -6,6 +6,8 @@ const SOURCES: &[&str] = &[
     "src/kernels/cpu/matmul_tiled.cpp",
     "src/kernels/cpu/matvec.cpp",
     "src/kernels/cpu/vecmat.cpp",
+    "src/kernels/cpu/elementwise.cpp",
+    "src/kernels/cpu/reduce.cpp",
     "src/capi/kernels_c.cpp",
     "src/capi/gpu_stubs.cpp",
 ];

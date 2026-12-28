@@ -4,6 +4,7 @@ use core::ffi::{CStr, c_char, c_int, c_uint};
 
 use openhp_sys as sys;
 
+use crate::ops::{BinaryOp, ReduceOp, UnaryOp};
 use crate::{Error, Float, Result};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -17,6 +18,9 @@ type MatmulFn<T> = unsafe extern "C" fn(*const T, *const T, *mut T, usize, usize
 type GemvFn<T> = unsafe extern "C" fn(*const T, *const T, *mut T, usize, usize);
 type RowsFn<T> = unsafe extern "C" fn(*const T, usize, *const T, *mut T, usize, usize, usize);
 type ColsFn<T> = unsafe extern "C" fn(*const T, *const T, *mut T, usize, usize, usize, usize);
+type BinaryFn<T> = unsafe extern "C" fn(c_int, *const T, usize, *const T, usize, *mut T, usize);
+type UnaryFn<T> = unsafe extern "C" fn(c_int, *const T, *mut T, usize);
+type ReduceFn<T> = unsafe extern "C" fn(c_int, *const T, usize, usize, usize, *mut T);
 type GpuMatmulFn<T> =
     unsafe extern "C" fn(*const T, *const T, *mut T, usize, usize, usize, c_uint, *mut *const c_char) -> c_int;
 
@@ -27,6 +31,9 @@ pub struct Kernels<T: 'static> {
     matvec_rows: RowsFn<T>,
     vecmat: [GemvFn<T>; 3],
     vecmat_cols: ColsFn<T>,
+    binary: BinaryFn<T>,
+    unary: UnaryFn<T>,
+    reduce: ReduceFn<T>,
     metal: Option<GpuMatmulFn<T>>,
     cuda: Option<GpuMatmulFn<T>>,
 }
@@ -38,6 +45,9 @@ pub(crate) static F32: Kernels<f32> = Kernels {
     matvec_rows: sys::openhp_matvec_rows_f32,
     vecmat: [sys::openhp_vecmat_scalar_f32, sys::openhp_vecmat_simd_f32, sys::openhp_vecmat_blocked_f32],
     vecmat_cols: sys::openhp_vecmat_cols_f32,
+    binary: sys::openhp_binary_f32,
+    unary: sys::openhp_unary_f32,
+    reduce: sys::openhp_reduce_f32,
     metal: Some(sys::openhp_matmul_metal_f32),
     cuda: Some(sys::openhp_matmul_cuda_f32),
 };
@@ -49,6 +59,9 @@ pub(crate) static F64: Kernels<f64> = Kernels {
     matvec_rows: sys::openhp_matvec_rows_f64,
     vecmat: [sys::openhp_vecmat_scalar_f64, sys::openhp_vecmat_simd_f64, sys::openhp_vecmat_blocked_f64],
     vecmat_cols: sys::openhp_vecmat_cols_f64,
+    binary: sys::openhp_binary_f64,
+    unary: sys::openhp_unary_f64,
+    reduce: sys::openhp_reduce_f64,
     metal: None,
     cuda: None,
 };
@@ -92,6 +105,56 @@ pub(crate) fn matmul<T: Float>(tiled: bool, a: &[T], b: &[T], c: &mut [T], m: us
     let kernels = T::kernels();
     let kernel = if tiled { kernels.matmul_tiled } else { kernels.matmul_naive };
     unsafe { kernel(a.as_ptr(), b.as_ptr(), c.as_mut_ptr(), m, n, k) };
+}
+
+/// `out[i] = a[i * sa] op b[i * sb]` for every `i < out.len()`. A stride of
+/// 0 repeats `a[0]` (or `b[0]`): that's broadcasting.
+pub(crate) fn binary<T: Float>(op: BinaryOp, a: &[T], sa: usize, b: &[T], sb: usize, out: &mut [T]) {
+    let n = out.len();
+    if n == 0 {
+        return;
+    }
+    assert!((n - 1) * sa < a.len() && (n - 1) * sb < b.len(), "binary: input too short for its stride");
+    let code = match op {
+        BinaryOp::Add => sys::OPENHP_BINARY_ADD,
+        BinaryOp::Sub => sys::OPENHP_BINARY_SUB,
+        BinaryOp::Mul => sys::OPENHP_BINARY_MUL,
+        BinaryOp::Div => sys::OPENHP_BINARY_DIV,
+        BinaryOp::Max => sys::OPENHP_BINARY_MAX,
+        BinaryOp::Min => sys::OPENHP_BINARY_MIN,
+    };
+    unsafe { (T::kernels().binary)(code, a.as_ptr(), sa, b.as_ptr(), sb, out.as_mut_ptr(), n) };
+}
+
+/// `y[i] = op(x[i])`.
+pub(crate) fn unary<T: Float>(op: UnaryOp, x: &[T], y: &mut [T]) {
+    assert_eq!(x.len(), y.len(), "unary: lengths differ");
+    let code = match op {
+        UnaryOp::Neg => sys::OPENHP_UNARY_NEG,
+        UnaryOp::Abs => sys::OPENHP_UNARY_ABS,
+        UnaryOp::Exp => sys::OPENHP_UNARY_EXP,
+        UnaryOp::Log => sys::OPENHP_UNARY_LOG,
+        UnaryOp::Sqrt => sys::OPENHP_UNARY_SQRT,
+        UnaryOp::Tanh => sys::OPENHP_UNARY_TANH,
+        UnaryOp::Sigmoid => sys::OPENHP_UNARY_SIGMOID,
+        UnaryOp::Relu => sys::OPENHP_UNARY_RELU,
+    };
+    unsafe { (T::kernels().unary)(code, x.as_ptr(), y.as_mut_ptr(), y.len()) };
+}
+
+/// Reduces the middle axis of `x`, seen as a contiguous `[outer, n, inner]` block.
+pub(crate) fn reduce<T: Float>(op: ReduceOp, x: &[T], outer: usize, n: usize, inner: usize, out: &mut [T]) {
+    assert!(x.len() == outer * n * inner && out.len() == outer * inner, "reduce: sizes");
+    if out.is_empty() {
+        return;
+    }
+    assert!(n > 0 || op == ReduceOp::Sum, "reduce: max and min need a non-empty axis");
+    let code = match op {
+        ReduceOp::Sum => sys::OPENHP_REDUCE_SUM,
+        ReduceOp::Max => sys::OPENHP_REDUCE_MAX,
+        ReduceOp::Min => sys::OPENHP_REDUCE_MIN,
+    };
+    unsafe { (T::kernels().reduce)(code, x.as_ptr(), outer, n, inner, out.as_mut_ptr()) };
 }
 
 pub(crate) fn simd_backend() -> &'static str {

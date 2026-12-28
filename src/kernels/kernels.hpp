@@ -52,6 +52,23 @@ void vecmat_cols(const T* OPENHP_RESTRICT x, const T* OPENHP_RESTRICT A,
 
 inline constexpr std::size_t kVecmatRowBlock = 8;
 
+enum class BinaryOp : int { kAdd = 0, kSub = 1, kMul = 2, kDiv = 3, kMax = 4, kMin = 5 };
+enum class UnaryOp : int {
+    kNeg = 0, kAbs = 1, kExp = 2, kLog = 3, kSqrt = 4, kTanh = 5, kSigmoid = 6, kRelu = 7,
+};
+enum class ReduceOp : int { kSum = 0, kMax = 1, kMin = 2 };
+
+template <typename T>
+void binary(BinaryOp op, const T* OPENHP_RESTRICT a, std::size_t sa, const T* OPENHP_RESTRICT b,
+            std::size_t sb, T* OPENHP_RESTRICT out, std::size_t n) noexcept;
+
+template <typename T>
+void unary(UnaryOp op, const T* OPENHP_RESTRICT x, T* OPENHP_RESTRICT y, std::size_t n) noexcept;
+
+template <typename T>
+void reduce(ReduceOp op, const T* OPENHP_RESTRICT x, std::size_t outer, std::size_t n, 
+            std::size_t inner, T* OPENHP_RESTRICT out) noexcept;
+
 // GPU backends (Metal, CUDA) are in the C API: include/openhp/c/gpu.h
 
 } // namespace openhp::kernels

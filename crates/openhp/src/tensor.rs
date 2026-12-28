@@ -6,7 +6,8 @@ use core::fmt;
 use core::ops::{Index, IndexMut};
 
 use crate::storage::{AlignedBuf, Storage};
-use crate::{Element, Error, Result};
+use crate::ops::{self, BinaryOp, ReduceOp, UnaryOp};
+use crate::{Element, Error, Float, Result};
 
 pub const MAX_DIMS: usize = 8;
 
@@ -55,6 +56,10 @@ impl<T: Element> Tensor<T> {
             return Err(Error::LengthMismatch { expected: len, actual: data.len() });
         }
         Ok(Self::contiguous_over(Arc::new(Storage::Static(data)), dims, shape.len(), len))
+    }
+
+    pub fn scalar(value: T) -> Self {
+        Self::full(&[], value).expect("one element always fits")
     }
 
     fn contiguous_over(storage: Arc<Storage<T>>, shape: [usize; MAX_DIMS], ndim: usize, len: usize) -> Self {
@@ -111,6 +116,13 @@ impl<T: Element> Tensor<T> {
 
     pub fn get(&self, index: &[usize]) -> Option<T> {
         self.offset_of(index).map(|off| self.storage.as_slice()[off])
+    }
+
+    pub fn item(&self) -> Result<T> {
+        if self.len != 1 {
+            return Err(Error::LengthMismatch { expected: 1, actual: self.len });
+        }
+        Ok(self.storage.as_slice()[self.offset])
     }
 
     pub fn to_vec(&self) -> Vec<T> {
@@ -196,6 +208,10 @@ impl<T: Element> Tensor<T> {
 
     // ---- For the ops ------------------------------------------------------------
 
+    pub(crate) fn data(&self) -> &[T] {
+        &self.storage.as_slice()[self.offset..]
+    }
+
     pub(crate) fn transposed_matrix_data(&self) -> Option<&[T]> {
         let is_transposed = self.ndim == 2
             && !self.is_contiguous()
@@ -238,9 +254,90 @@ impl<T: Element> Tensor<T> {
     }
 }
 
-impl <T: crate::Float> Tensor<T> {
+impl<T: Float> Tensor<T> {
     pub fn matmul(&self, other: &Self) -> Result<Self> {
-        crate::ops::matmul(self, other, crate::ops::MatmulBackend::Auto)
+        ops::matmul(self, other, ops::MatmulBackend::Auto)
+    }
+
+    // ---- Element-wise, with broadcasting ------------------------------------------
+
+    pub fn add(&self, other: &Self) -> Result<Self> {
+        ops::binary(BinaryOp::Add, self, other)
+    }
+    pub fn sub(&self, other: &Self) -> Result<Self> {
+        ops::binary(BinaryOp::Sub, self, other)
+    }
+    pub fn mul(&self, other: &Self) -> Result<Self> {
+        ops::binary(BinaryOp::Mul, self, other)
+    }
+    pub fn div(&self, other: &Self) -> Result<Self> {
+        ops::binary(BinaryOp::Div, self, other)
+    }
+    pub fn maximum(&self, other: &Self) -> Result<Self> {
+        ops::binary(BinaryOp::Max, self, other)
+    }
+    pub fn minimum(&self, other: &Self) -> Result<Self> {
+        ops::binary(BinaryOp::Min, self, other)
+    }
+    pub fn add_scalar(&self, value: T) -> Result<Self> {
+        ops::binary(BinaryOp::Add, self, &Self::scalar(value))
+    }
+    pub fn mul_scalar(&self, value: T) -> Result<Self> {
+        ops::binary(BinaryOp::Mul, self, &Self::scalar(value))
+    }
+
+    pub fn neg(&self) -> Result<Self> {
+        ops::unary(UnaryOp::Neg, self)
+    }
+    pub fn abs(&self) -> Result<Self> {
+        ops::unary(UnaryOp::Abs, self)
+    }
+    pub fn exp(&self) -> Result<Self> {
+        ops::unary(UnaryOp::Exp, self)
+    }
+    pub fn log(&self) -> Result<Self> {
+        ops::unary(UnaryOp::Log, self)
+    }
+    pub fn sqrt(&self) -> Result<Self> {
+        ops::unary(UnaryOp::Sqrt, self)
+    }
+    pub fn tanh(&self) -> Result<Self> {
+        ops::unary(UnaryOp::Tanh, self)
+    }
+    pub fn sigmoid(&self) -> Result<Self> {
+        ops::unary(UnaryOp::Sigmoid, self)
+    }
+    pub fn relu(&self) -> Result<Self> {
+        ops::unary(UnaryOp::Relu, self)
+    }
+
+    // ---- Reductions ---------------------------------------------------------------
+    // The whole-tensor ones return a 0-d tensor: `t.sum()?.item()?` for the number.
+
+    pub fn sum(&self) -> Result<Self> {
+        ops::reduce_all(ReduceOp::Sum, self)
+    }
+    pub fn max(&self) -> Result<Self> {
+        ops::reduce_all(ReduceOp::Max, self)
+    }
+    pub fn min(&self) -> Result<Self> {
+        ops::reduce_all(ReduceOp::Min, self)
+    }
+    pub fn mean(&self) -> Result<Self> {
+        self.sum()?.div(&Self::scalar(T::from_f64(self.len as f64)))
+    }
+    pub fn sum_axis(&self, axis: usize, keep_dim: bool) -> Result<Self> {
+        ops::reduce(ReduceOp::Sum, self, axis, keep_dim)
+    }
+    pub fn max_axis(&self, axis: usize, keep_dim: bool) -> Result<Self> {
+        ops::reduce(ReduceOp::Max, self, axis, keep_dim)
+    }
+    pub fn min_axis(&self, axis: usize, keep_dim: bool) -> Result<Self> {
+        ops::reduce(ReduceOp::Min, self, axis, keep_dim)
+    }
+    pub fn mean_axis(&self, axis: usize, keep_dim: bool) -> Result<Self> {
+        let n = self.shape().get(axis).copied().unwrap_or(1);
+        self.sum_axis(axis, keep_dim)?.div(&Self::scalar(T::from_f64(n as f64)))
     }
 }
 

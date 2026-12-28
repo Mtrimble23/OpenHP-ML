@@ -9,6 +9,16 @@
 
 namespace k = openhp::kernels;
 
+static_assert(int(k::BinaryOp::kAdd) == OPENHP_BINARY_ADD && int(k::BinaryOp::kSub) == OPENHP_BINARY_SUB &&
+              int(k::BinaryOp::kMul) == OPENHP_BINARY_MUL && int(k::BinaryOp::kDiv) == OPENHP_BINARY_DIV &&
+              int(k::BinaryOp::kMax) == OPENHP_BINARY_MAX && int(k::BinaryOp::kMin) == OPENHP_BINARY_MIN);
+static_assert(int(k::UnaryOp::kNeg) == OPENHP_UNARY_NEG && int(k::UnaryOp::kAbs) == OPENHP_UNARY_ABS &&
+              int(k::UnaryOp::kExp) == OPENHP_UNARY_EXP && int(k::UnaryOp::kLog) == OPENHP_UNARY_LOG &&
+              int(k::UnaryOp::kSqrt) == OPENHP_UNARY_SQRT && int(k::UnaryOp::kTanh) == OPENHP_UNARY_TANH &&
+              int(k::UnaryOp::kSigmoid) == OPENHP_UNARY_SIGMOID && int(k::UnaryOp::kRelu) == OPENHP_UNARY_RELU);
+static_assert(int(k::ReduceOp::kSum) == OPENHP_REDUCE_SUM && int(k::ReduceOp::kMax) == OPENHP_REDUCE_MAX &&
+              int(k::ReduceOp::kMin) == OPENHP_REDUCE_MIN);
+
 extern "C" {
 
 const char* openhp_simd_backend(void) { return k::simd::kName; }
@@ -50,6 +60,17 @@ size_t openhp_vecmat_row_block(void) { return k::kVecmatRowBlock; }
     void openhp_vecmat_cols_##S(const T* x, const T* A, T* y, size_t M, size_t N,        \
                                 size_t c0, size_t c1) {                                  \
         k::vecmat_cols(x, A, y, M, N, c0, c1);                                           \
+    }                                                                                    \
+    void openhp_binary_##S(int op, const T* a, size_t sa, const T* b, size_t sb, T* out, \
+                           size_t n) {                                                   \
+        k::binary(static_cast<k::BinaryOp>(op), a, sa, b, sb, out, n);                   \
+    }                                                                                    \
+    void openhp_unary_##S(int op, const T* x, T* y, size_t n) {                          \
+        k::unary(static_cast<k::UnaryOp>(op), x, y, n);                                  \
+    }                                                                                    \
+    void openhp_reduce_##S(int op, const T* x, size_t outer, size_t n, size_t inner,     \
+                           T* out) {                                                     \
+        k::reduce(static_cast<k::ReduceOp>(op), x, outer, n, inner, out);                \
     }
 
 OPENHP_C_KERNELS(float, f32)

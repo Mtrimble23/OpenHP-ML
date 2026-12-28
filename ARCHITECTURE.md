@@ -31,7 +31,8 @@ A feature belongs here if it would be just as useful to someone with no interest
 | Python bindings | Rust (PyO3) | planned: `crates/openhp-python/` |
 | Kernel tests (also run under sanitizers) | C++ | `tests/test_kernels.cpp` |
 | Kernel benchmarks (vs BLAS; Eigen later) | C++ | `benchmarks/bench_kernels.cpp` |
-| End-to-end benchmarks (vs PyTorch, scikit-learn, XGBoost/LightGBM) | Rust | `crates/openhp/examples/`, later `benches/` |
+| End-to-end benchmark programs | Rust | `crates/openhp/examples/`, later `benches/` |
+| Benchmark harness: runs ours and other libraries, compares them | Python | planned: `benchmarks/` (e.g. `benchmarks/run.py`) |
 
 ```
      Python        C / C++ / Go / Julia / ...       Rust programs
@@ -136,6 +137,18 @@ The thread pool (`runtime::ThreadPool`) is a persistent pool of workers. It runs
 - **Pico 2 W:** `cargo build -p openhp --no-default-features --target thumbv8m.main-none-eabihf`. Without `std`, the crate is `no_std` + `alloc` and has no threads.
 - **C++ kernels alone:** CMake, as described in `notes.txt`. It builds one library, `openhp_kernels`, for the kernel tests (with AddressSanitizer and UBSan, which see inside the C++ where Rust's tools can't), the kernel benchmarks, and the Pico firmware example in `examples/pico/`, which calls the kernels directly until the Rust `no_std` runtime runs there. On macOS it must use Apple Clang, not Homebrew GCC.
 
+## Benchmarks
+
+Benchmarks answer one question: how does OpenHP-ML compare with the libraries people already use? A **Python harness in `benchmarks/`** orchestrates every comparison, because Python is where those libraries live.
+
+- **Our side:** the C++ kernel benchmarks and the Rust benchmark programs print their results as JSON (operation, shape, dtype, threads, time). The harness runs them and collects the output. Once the Python bindings exist (roadmap phase 7), it also calls the library directly from Python. That's how an application will use it, so it gets measured that way too.
+- **Their side:** the harness runs the same operation, at the same sizes, dtypes and thread counts, in NumPy (and so BLAS), PyTorch, ONNX Runtime, scikit-learn, XGBoost and LightGBM, whichever fits the operation.
+- **Fair comparisons:** same data, same precision, same number of threads, warm-up runs before timing, and several repeats with the median reported. The harness records the machine (CPU, GPU, core count, library versions) with each result, so numbers from the Mac and the 4070 machine can be compared without mixing them up.
+- **Output:** a table per operation and an optional chart, saved with the raw JSON, so a later run can show whether a change made things faster or slower.
+- **Also correctness:** where the harness runs both libraries on the same inputs, it also checks that the outputs agree, as a second line of defense after the tests.
+
+Python is used only to orchestrate. Nothing the library needs is written in Python, and the benchmarks' Python dependencies are never dependencies of the library.
+
 ## Testing
 
 - **Kernels:** C++ tests (`tests/test_kernels.cpp`, through the C API) and Rust tests both compare against simple reference code in double precision. Inputs of −1, 0 and 1 give exact integer sums, so results must match exactly.
@@ -150,10 +163,10 @@ The thread pool (`runtime::ThreadPool`) is a persistent pool of workers. It runs
 1. ✅ Cargo workspace, C API, Rust `Tensor`, errors, single-threaded ops.
 2. ✅ Rust thread pool and multithreaded GEMV, matching the C++ threaded speed.
 3. ✅ GPU backends (Metal, CUDA) through the C API, Metal without copies; the C++ `Tensor`/`ops`/thread pool deleted.
-4. **Numeric foundation:** `f64` kernels alongside `f32`; element-wise ops with broadcasting; reductions; matmul with transposes; multithreaded GEMM tuned for tall, thin matrices (huge batches through small networks); reproducible parallel random numbers.
+4. **Numeric foundation:** `f64` kernels alongside `f32`; element-wise ops with broadcasting; reductions; matmul with transposes; multithreaded GEMM tuned for tall, thin matrices (huge batches through small networks); reproducible parallel random numbers; the first version of the Python benchmark harness (`benchmarks/`), comparing GEMM and the element-wise ops with NumPy and PyTorch.
 5. **Linear solvers:** Cholesky, QR, least squares, ridge, the `Regressor` trait → LSM regressions, randomized neural networks.
 6. **Autograd and training:** reverse-mode tape with higher-order gradients; `Module`, `Linear`, activations, batch norm, dropout; `Loss`; `Optimizer` (SGD, Adam, AdamW) → MLPs, Deep Optimal Stopping.
-7. **Bindings:** the public C ABI (`openhp-capi`) and Python (`openhp-python`, NumPy and DLPack), so applications can start using the library.
+7. **Bindings:** the public C ABI (`openhp-capi`) and Python (`openhp-python`, NumPy and DLPack), so applications can start using the library. The benchmark harness switches to calling the library through these bindings.
 8. **PINN support:** input Jacobians, Hessians and Laplacians; smooth activations.
 9. **Sequence models and CNNs:** RNN, LSTM, GRU (fused gate kernels, truncated backpropagation through time); `Conv1d`, `Conv2d`, pooling.
 10. **Tree ensembles:** binning, histogram kernels, gradient-boosted trees, random forests, fast batched prediction. (These don't depend on autograd, so they can move earlier.)

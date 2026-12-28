@@ -30,6 +30,9 @@ struct Api<float> {
     static constexpr auto vecmat_cols = openhp_vecmat_cols_f32;
     static constexpr auto matmul_naive = openhp_matmul_naive_f32;
     static constexpr auto matmul_tiled = openhp_matmul_tiled_f32;
+    static constexpr auto binary = openhp_binary_f32;
+    static constexpr auto unary = openhp_unary_f32;
+    static constexpr auto reduce = openhp_reduce_f32;
 };
 
 template <>
@@ -45,6 +48,9 @@ struct Api<double> {
     static constexpr auto vecmat_cols = openhp_vecmat_cols_f64;
     static constexpr auto matmul_naive = openhp_matmul_naive_f64;
     static constexpr auto matmul_tiled = openhp_matmul_tiled_f64;
+    static constexpr auto binary = openhp_binary_f64;
+    static constexpr auto unary = openhp_unary_f64;
+    static constexpr auto reduce = openhp_reduce_f64;
 };
 
 int g_failures = 0;
@@ -222,12 +228,137 @@ void test_f64_precision() {
     check(y == 1.0, "f64 matmul precision");
 }
 
+// ---- Element-wise and reductions ----------------------------------------------
+
+template <typename T>
+bool same(T x, T y) {
+    return x == y || (std::isnan(x) && std::isnan(y));
+}
+
+template <typename T>
+bool close_rel(T got, T want) {
+    if (std::isinf(want) || want == T(0)) return got == want;
+    return std::abs(double(got) - double(want)) <= 8.0 * double(std::numeric_limits<T>::epsilon()) *
+                                                       std::abs(double(want));
+}
+
+template <typename T>
+T ref_binary(int op, T x, T y) {
+    switch (op) {
+        case OPENHP_BINARY_ADD: return x + y;
+        case OPENHP_BINARY_SUB: return x - y;
+        case OPENHP_BINARY_MUL: return x * y;
+        case OPENHP_BINARY_DIV: return x / y;
+        case OPENHP_BINARY_MAX: return (std::isnan(x) || std::isnan(y)) ? kNaN<T> : std::max(x, y);
+        default: return (std::isnan(x) || std::isnan(y)) ? kNaN<T> : std::min(x, y);
+    }
+}
+
+template <typename T>
+void test_binary() {
+    Rng rng;
+    const std::size_t n = 37;
+    std::vector<T> a(3 * n), b(3 * n);
+    for (T& v : a) v = T(rng.trit()) + T(2);
+    for (T& v : b) v = T(rng.trit()) - T(2);
+    a[5] = kNaN<T>;
+    const std::size_t strides[][2] = {{1, 1}, {1, 0}, {0, 1}, {0, 0}, {2, 3}, {3, 1}};
+    for (int op = OPENHP_BINARY_ADD; op <= OPENHP_BINARY_MIN; ++op) {
+        for (const auto& st : strides) {
+            std::vector<T> out(n, T(123));
+            Api<T>::binary(op, a.data(), st[0], b.data(), st[1], out.data(), n);
+            for (std::size_t i = 0; i < n; ++i) {
+                const T want = ref_binary(op, a[i * st[0]], b[i * st[1]]);
+                check(same(out[i], want), "binary", std::size_t(op), st[0] * 10 + st[1], i);
+            }
+        }
+    }
+    std::vector<T> sq(n);
+    Api<T>::binary(OPENHP_BINARY_MUL, a.data(), 1, a.data(), 1, sq.data(), n);
+    check(same(sq[0], a[0] * a[0]), "binary with a == b");
+}
+
+template <typename T>
+void test_unary() {
+    const T xs[] = {T(-1000), T(-3.5), T(-1), T(-0.25), T(0), T(0.25), T(1), T(2.5), T(1000)};
+    const std::size_t n = sizeof(xs) / sizeof(xs[0]);
+    std::vector<T> y(n);
+    const auto run = [&](int op) { Api<T>::unary(op, xs, y.data(), n); };
+
+    run(OPENHP_UNARY_NEG);
+    for (std::size_t i = 0; i < n; ++i) check(y[i] == -xs[i], "neg", i);
+    run(OPENHP_UNARY_ABS);
+    for (std::size_t i = 0; i < n; ++i) check(y[i] == std::abs(xs[i]), "abs", i);
+    run(OPENHP_UNARY_EXP);
+    for (std::size_t i = 0; i < n; ++i) check(close_rel(y[i], std::exp(xs[i])), "exp", i);
+    run(OPENHP_UNARY_TANH);
+    for (std::size_t i = 0; i < n; ++i) check(close_rel(y[i], std::tanh(xs[i])), "tanh", i);
+    run(OPENHP_UNARY_RELU);
+    for (std::size_t i = 0; i < n; ++i) check(y[i] == (xs[i] < 0 ? T(0) : xs[i]), "relu", i);
+
+    run(OPENHP_UNARY_SIGMOID);
+    for (std::size_t i = 0; i < n; ++i) {
+        const double want = 1.0 / (1.0 + std::exp(-double(xs[i])));
+        check(std::abs(double(y[i]) - want) <= 1e-6, "sigmoid", i);
+    }
+    check(y[0] == T(0) && y[n - 1] == T(1) && y[4] == T(0.5), "sigmoid at -1000, 0, 1000");
+
+    const T pos[] = {T(0), T(0.25), T(1), T(4), T(1e6)};
+    std::vector<T> z(5);
+    Api<T>::unary(OPENHP_UNARY_SQRT, pos, z.data(), 5);
+    for (std::size_t i = 0; i < 5; ++i) check(z[i] == std::sqrt(pos[i]), "sqrt", i);
+    Api<T>::unary(OPENHP_UNARY_LOG, pos, z.data(), 5);
+    for (std::size_t i = 0; i < 5; ++i) check(close_rel(z[i], std::log(pos[i])), "log", i);
+
+    const T nan_in[] = {kNaN<T>};
+    T nan_out[1] = {T(0)};
+    Api<T>::unary(OPENHP_UNARY_RELU, nan_in, nan_out, 1);
+    check(std::isnan(nan_out[0]), "relu(NaN) is NaN");
+}
+
+template <typename T>
+void test_reduce() {
+    Rng rng;
+    const std::size_t shapes[][3] = {{1, 1, 1}, {1, 100, 1},  {1, 1000, 1}, {7, 33, 1},
+                                     {3, 5, 4}, {1, 17, 65}, {4, 1, 9},    {2, 129, 3}};
+    for (const auto& sh : shapes) {
+        const std::size_t outer = sh[0], n = sh[1], inner = sh[2];
+        const auto x = trits<T>(rng, outer * n * inner);
+        for (int op = OPENHP_REDUCE_SUM; op <= OPENHP_REDUCE_MIN; ++op) {
+            std::vector<T> out(outer * inner, kNaN<T>);
+            Api<T>::reduce(op, x.data(), outer, n, inner, out.data());
+            for (std::size_t o = 0; o < outer; ++o) {
+                for (std::size_t i = 0; i < inner; ++i) {
+                    T want = x[(o * n) * inner + i];
+                    for (std::size_t k = 1; k < n; ++k) {
+                        const T v = x[(o * n + k) * inner + i];
+                        want = op == OPENHP_REDUCE_SUM ? want + v
+                             : op == OPENHP_REDUCE_MAX ? std::max(want, v)
+                                                       : std::min(want, v);
+                    }
+                    check(out[o * inner + i] == want, "reduce", std::size_t(op), n, o * inner + i);
+                }
+            }
+        }
+    }
+    std::vector<T> out(6, kNaN<T>);
+    Api<T>::reduce(OPENHP_REDUCE_SUM, nullptr, 2, 0, 3, out.data());
+    for (T v : out) check(v == T(0), "empty sum");
+    const T with_nan[] = {T(1), kNaN<T>, T(3)};
+    T m = T(0);
+    Api<T>::reduce(OPENHP_REDUCE_MAX, with_nan, 1, 3, 1, &m);
+    check(std::isnan(m), "max with a NaN is NaN");
+}
+
 template <typename T>
 void test_cpu_kernels() {
     test_matvec<T>();
     test_vecmat<T>();
     test_ranges<T>();
     test_matmul_cpu<T>();
+    test_binary<T>();
+    test_unary<T>();
+    test_reduce<T>();
     std::printf("CPU kernels %s: tested\n", Api<T>::kName);
 }
 
