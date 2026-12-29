@@ -56,7 +56,7 @@ fn matmul_matches_the_reference_exactly() {
         let a = trits(&[m, k], &mut rng);
         let b = trits(&[k, n], &mut rng);
         let want = ref_matmul(&a, &b);
-        for backend in [MatmulBackend::Auto, MatmulBackend::CpuNaive, MatmulBackend::CpuTiled] {
+        for backend in [MatmulBackend::Auto, MatmulBackend::CpuNaive, MatmulBackend::CpuTiled, MatmulBackend::CpuPacked] {
             assert_eq!(matmul(&a, &b, backend).unwrap().to_vec(), want, "{m}x{k}x{n} {backend:?}");
         }
         let bt = b.transpose(0, 1).unwrap().contiguous().transpose(0, 1).unwrap();

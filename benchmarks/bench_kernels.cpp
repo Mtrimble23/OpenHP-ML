@@ -117,6 +117,14 @@ void bench_matmul() {
             report_matmul("naive", n, [&] { openhp_matmul_naive_f32(A.data(), B.data(), C.data(), n, n, n); });
         }
         report_matmul("tiled", n, [&] { openhp_matmul_tiled_f32(A.data(), B.data(), C.data(), n, n, n); });
+        std::vector<float> work(openhp_gemm_workspace_f32(n, n, n));
+        report_matmul("packed", n, [&] {
+            openhp_gemm_f32(A.data(), n, 1, B.data(), n, 1, C.data(), n, n, n, n, 0, work.data());
+        });
+        // B read as its transpose (strides swapped): the same speed, no copy.
+        report_matmul("packed B^T", n, [&] {
+            openhp_gemm_f32(A.data(), n, 1, B.data(), 1, n, C.data(), n, n, n, n, 0, work.data());
+        });
 #if defined(OPENHP_HAVE_BLAS)
         report_matmul("blas", n, [&] {
             cblas_sgemm(CblasRowMajor, CblasNoTrans, CblasNoTrans, int(n), int(n), int(n), 1.0f,

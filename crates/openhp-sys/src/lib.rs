@@ -56,6 +56,12 @@ unsafe extern "C" {
         x: *const f32, a: *const f32, y: *mut f32, m: usize, n: usize, c0: usize, c1: usize,
     );
 
+    pub safe fn openhp_gemm_workspace_f32(m: usize, n: usize, k: usize) -> usize;
+    pub fn openhp_gemm_f32(
+        a: *const f32, rsa: usize, csa: usize, b: *const f32, rsb: usize, csb:usize,
+        c: *mut f32, ldc: usize, m: usize, n: usize, k: usize, accumulate: c_int, work: *mut f32, 
+    );
+
     pub fn openhp_binary_f32(op: c_int, a: *const f32, sa: usize, b: *const f32, sb: usize, out: *mut f32, n: usize);
     pub fn openhp_unary_f32(op: c_int, x: *const f32, y: *mut f32, n: usize);
     pub fn openhp_reduce_f32(op: c_int, x: *const f32, outer: usize, n: usize, inner: usize, out: *mut f32);
@@ -77,6 +83,12 @@ unsafe extern "C" {
     pub fn openhp_vecmat_blocked_f64(x: *const f64, a: *const f64, y: *mut f64, m: usize, n: usize);
     pub fn openhp_vecmat_cols_f64(
         x: *const f64, a: *const f64, y: *mut f64, m: usize, n: usize, c0: usize, c1: usize,
+    );
+
+    pub safe fn openhp_gemm_workspace_f64(m: usize, n: usize, k: usize) -> usize;
+    pub fn openhp_gemm_f64(
+        a: *const f64, rsa: usize, csa: usize, b: *const f64, rsb: usize, csb: usize,
+        c: *mut f64, ldc: usize, m: usize, n: usize, k: usize, accumulate: c_int, work: *mut f64,
     );
 
     pub fn openhp_binary_f64(op: c_int, a: *const f64, sa: usize, b: *const f64, sb: usize, out: *mut f64, n: usize);

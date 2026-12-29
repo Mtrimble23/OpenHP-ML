@@ -30,7 +30,7 @@ fn seconds_per_call(mut f: impl FnMut()) -> f64 {
 }
 
 fn main() -> Result<(), openhp::Error> {
-    let backends: Vec<_> = [MatmulBackend::CpuTiled, MatmulBackend::Metal, MatmulBackend::Cuda]
+    let backends: Vec<_> = [MatmulBackend::CpuTiled, MatmulBackend::CpuPacked, MatmulBackend::Metal, MatmulBackend::Cuda]
         .into_iter()
         .filter(|b| b.available())
         .collect();

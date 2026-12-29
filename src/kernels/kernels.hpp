@@ -18,6 +18,15 @@ void matmul_tiled(const T* OPENHP_RESTRICT A,
                       T* OPENHP_RESTRICT C,
                       std::size_t M, std::size_t N, std::size_t K) noexcept;
 
+template <typename T>
+std::size_t gemm_workspace(std::size_t M, std::size_t N, std::size_t K) noexcept;
+template <typename T>
+void gemm(const T* OPENHP_RESTRICT A, std::size_t rsa, std::size_t csa,
+          const T* OPENHP_RESTRICT B, std::size_t rsb, std::size_t csb,
+          T* OPENHP_RESTRICT C, std::size_t ldc,
+          std::size_t M, std::size_t N, std::size_t K,
+          bool accumulate, T* OPENHP_RESTRICT work) noexcept;
+
 // y (M) = A (M x N) * x (N)
 template <typename T>
 void matvec_scalar(const T* OPENHP_RESTRICT A, const T* OPENHP_RESTRICT x,

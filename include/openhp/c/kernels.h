@@ -5,7 +5,8 @@
  *
  * Same rules as the kernels: raw pointers and sizes in, results written to
  * memory the caller provides, no allocation, no error checks, no threads.
- * Outputs must not overlap inputs. Matrices are row-major and contiguous.
+ * Outputs must not overlap inputs. Matrices are row-major and contiguous,
+ * except where a function takes strides.
  * None of these functions throw (the kernels are noexcept), which matters:
  * a C++ exception escaping into Rust or C is undefined behavior.
  *
@@ -54,6 +55,10 @@ void openhp_matmul_naive_f32(const float* A, const float* B, float* C,
 void openhp_matmul_tiled_f32(const float* A, const float* B, float* C,
                              size_t M, size_t N, size_t K);
 
+size_t openhp_gemm_workspace_f32(size_t M, size_t N, size_t K);
+void openhp_gemm_f32(const float* A, size_t rsa, size_t csa, const float* B, size_t rsb, size_t csb,
+                     float* C, size_t ldc, size_t M, size_t N, size_t K, int accumulate, float* work);
+
 void openhp_matvec_scalar_f32(const float* A, const float* x, float* y, size_t M, size_t N);
 void openhp_matvec_simd_f32(const float* A, const float* x, float* y, size_t M, size_t N);
 void openhp_matvec_blocked_f32(const float* A, const float* x, float* y, size_t M, size_t N);
@@ -77,6 +82,10 @@ void openhp_matmul_naive_f64(const double* A, const double* B, double* C,
                              size_t M, size_t N, size_t K);
 void openhp_matmul_tiled_f64(const double* A, const double* B, double* C,
                              size_t M, size_t N, size_t K);
+
+size_t openhp_gemm_workspace_f64(size_t M, size_t N, size_t K);
+void openhp_gemm_f64(const double* A, size_t rsa, size_t csa, const double* B, size_t rsb, size_t csb,
+                     double* C, size_t ldc, size_t M, size_t N, size_t K, int accumulate, double* work);
 
 void openhp_matvec_scalar_f64(const double* A, const double* x, double* y, size_t M, size_t N);
 void openhp_matvec_simd_f64(const double* A, const double* x, double* y, size_t M, size_t N);

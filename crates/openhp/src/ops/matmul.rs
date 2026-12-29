@@ -1,7 +1,7 @@
 //! Matrix-matrix product.
 
 use super::gemv::{GemvMethod, matvec, vecmat};
-use crate::kernels::{self, Gpu, InPlace};
+use crate::kernels::{self, Gpu, InPlace, Strided};
 use crate::{Error, Float, Result, Tensor};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -10,6 +10,7 @@ pub enum MatmulBackend {
     Auto,
     CpuNaive,
     CpuTiled,
+    CpuPacked,
     Metal,
     Cuda,
 }
@@ -19,7 +20,10 @@ impl MatmulBackend {
         match self {
             MatmulBackend::Metal => Gpu::Metal.available(),
             MatmulBackend::Cuda => Gpu::Cuda.available(),
-            MatmulBackend::Auto | MatmulBackend::CpuNaive | MatmulBackend::CpuTiled => true,
+            MatmulBackend::Auto 
+            | MatmulBackend::CpuNaive 
+            | MatmulBackend::CpuTiled 
+            | MatmulBackend::CpuPacked => true,
         }
     }
 }
@@ -35,7 +39,7 @@ fn resolve<T: Float>(backend: MatmulBackend, m: usize, n: usize, k: usize) -> Ma
     } else if large && Gpu::Cuda.supports::<T>() {
         MatmulBackend::Cuda
     } else {
-        MatmulBackend::CpuTiled
+        MatmulBackend::CpuPacked
     }
 }
 
@@ -59,18 +63,28 @@ pub fn matmul<T: Float>(a: &Tensor<T>, b: &Tensor<T>, backend: MatmulBackend) ->
         };
     }
 
-    let (a, b) = (a.contiguous(), b.contiguous());
     let mut c = Tensor::zeros(&[m, n])?;
+    let backend = resolve::<T>(backend, m, n, k);
+    if matches!(backend, MatmulBackend::Auto | MatmulBackend::CpuPacked) {
+        let (sa, sb) = (a.strides(), b.strides());
+        let a = Strided { data: a.data(), rs: sa[0], cs: sa[1] };
+        let b = Strided { data: b.data(), rs: sb[0], cs: sb[1] };
+        kernels::gemm(a, b, c.as_mut_slice(), n, m, n, k, false)?;
+        return Ok(c);
+    }
+
+    let (a, b) = (a.contiguous(), b.contiguous());
     let in_place = InPlace { a: a.is_paged(), b: b.is_paged(), c: c.is_paged() };
     let (ad, bd) = (a.as_slice().expect("contiguous"), b.as_slice().expect("contiguous"));
     let cd = c.as_mut_slice();
-    match resolve::<T>(backend, m, n, k) {
+    match backend {
         MatmulBackend::CpuNaive => kernels::matmul(false, ad, bd, cd, m, n, k),
-        MatmulBackend::Auto | MatmulBackend::CpuTiled => kernels::matmul(true, ad, bd, cd, m, n, k),
-        gpu @ (MatmulBackend::Metal | MatmulBackend::Cuda) => {
-            let gpu = if gpu == MatmulBackend::Metal { Gpu::Metal } else { Gpu::Cuda };
+        MatmulBackend::CpuTiled => kernels::matmul(true, ad, bd, cd, m, n, k),
+        MatmulBackend::Metal | MatmulBackend::Cuda => {
+            let gpu = if backend == MatmulBackend::Metal { Gpu::Metal } else { Gpu::Cuda };
             unsafe { kernels::matmul_gpu(gpu, ad, bd, cd, m, n, k, in_place)? }
         }
+        MatmulBackend::Auto | MatmulBackend::CpuPacked => unreachable!("andled above"),
     }
     Ok(c)
 }

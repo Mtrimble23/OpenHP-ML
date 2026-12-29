@@ -5,6 +5,7 @@ use core::ffi::{CStr, c_char, c_int, c_uint};
 use openhp_sys as sys;
 
 use crate::ops::{BinaryOp, ReduceOp, UnaryOp};
+use crate::storage::AlignedBuf;
 use crate::{Error, Float, Result};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -18,6 +19,9 @@ type MatmulFn<T> = unsafe extern "C" fn(*const T, *const T, *mut T, usize, usize
 type GemvFn<T> = unsafe extern "C" fn(*const T, *const T, *mut T, usize, usize);
 type RowsFn<T> = unsafe extern "C" fn(*const T, usize, *const T, *mut T, usize, usize, usize);
 type ColsFn<T> = unsafe extern "C" fn(*const T, *const T, *mut T, usize, usize, usize, usize);
+type GemmFn<T> = unsafe extern "C" fn(
+    *const T, usize, usize, *const T, usize, usize, *mut T, usize, usize, usize, usize, c_int, *mut T,
+);
 type BinaryFn<T> = unsafe extern "C" fn(c_int, *const T, usize, *const T, usize, *mut T, usize);
 type UnaryFn<T> = unsafe extern "C" fn(c_int, *const T, *mut T, usize);
 type ReduceFn<T> = unsafe extern "C" fn(c_int, *const T, usize, usize, usize, *mut T);
@@ -31,6 +35,8 @@ pub struct Kernels<T: 'static> {
     matvec_rows: RowsFn<T>,
     vecmat: [GemvFn<T>; 3],
     vecmat_cols: ColsFn<T>,
+    gemm: GemmFn<T>,
+    gemm_workspace: extern "C" fn(usize, usize, usize) -> usize,
     binary: BinaryFn<T>,
     unary: UnaryFn<T>,
     reduce: ReduceFn<T>,
@@ -45,6 +51,8 @@ pub(crate) static F32: Kernels<f32> = Kernels {
     matvec_rows: sys::openhp_matvec_rows_f32,
     vecmat: [sys::openhp_vecmat_scalar_f32, sys::openhp_vecmat_simd_f32, sys::openhp_vecmat_blocked_f32],
     vecmat_cols: sys::openhp_vecmat_cols_f32,
+    gemm: sys::openhp_gemm_f32,
+    gemm_workspace: sys::openhp_gemm_workspace_f32,
     binary: sys::openhp_binary_f32,
     unary: sys::openhp_unary_f32,
     reduce: sys::openhp_reduce_f32,
@@ -59,6 +67,8 @@ pub(crate) static F64: Kernels<f64> = Kernels {
     matvec_rows: sys::openhp_matvec_rows_f64,
     vecmat: [sys::openhp_vecmat_scalar_f64, sys::openhp_vecmat_simd_f64, sys::openhp_vecmat_blocked_f64],
     vecmat_cols: sys::openhp_vecmat_cols_f64,
+    gemm: sys::openhp_gemm_f64,
+    gemm_workspace: sys::openhp_gemm_workspace_f64,
     binary: sys::openhp_binary_f64,
     unary: sys::openhp_unary_f64,
     reduce: sys::openhp_reduce_f64,
@@ -105,6 +115,63 @@ pub(crate) fn matmul<T: Float>(tiled: bool, a: &[T], b: &[T], c: &mut [T], m: us
     let kernels = T::kernels();
     let kernel = if tiled { kernels.matmul_tiled } else { kernels.matmul_naive };
     unsafe { kernel(a.as_ptr(), b.as_ptr(), c.as_mut_ptr(), m, n, k) };
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct Strided<'a, T> {
+    pub(crate) data: &'a [T],
+    pub(crate) rs: usize,
+    pub(crate) cs: usize,
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn gemm<T: Float>(
+    a: Strided<'_, T>, b: Strided<'_, T>, c: &mut [T], ldc: usize,
+    m: usize, n: usize, k: usize, accumulate: bool,
+) -> Result<()> {
+    if m == 0 || n == 0 {
+        return Ok(());
+    }
+    assert!(ldc >= n && (m - 1) * ldc + n <= c.len(), "gemm: c too short");
+    if k > 0 {
+        assert!((m - 1) * a.rs + (k - 1) * a.cs < a.data.len(), "gemm: a too short");
+        assert!((k - 1) * b.rs + (n - 1) * b.cs < b.data.len(), "gemm: b too short");
+    }
+    let kernels = T::kernels();
+    with_workspace((kernels.gemm_workspace)(m, n, k), |work: &mut [T]| {
+        unsafe {
+            (kernels.gemm)(
+                a.data.as_ptr(), a.rs, a.cs, b.data.as_ptr(), b.rs, b.cs, c.as_mut_ptr(), ldc,
+                m, n, k, c_int::from(accumulate), work.as_mut_ptr(),
+            );
+        }
+    })
+}
+
+fn with_workspace<T: Float, R>(len: usize, f: impl FnOnce(&mut [T]) -> R) -> Result<R> {
+    #[cfg(feature = "std")]
+    {
+        std::thread_local! {
+            static WORK: core::cell::RefCell<Option<AlignedBuf<u8>>> = const { core::cell::RefCell::new(None) };
+        }
+        let bytes = len.checked_mul(size_of::<T>()).ok_or(Error::SizeOverflow)?;
+        WORK.with(|cell| {
+            let mut slot = cell.borrow_mut();
+            if slot.as_ref().is_none_or(|buf| buf.as_slice().len() < bytes) {
+                *slot = None; // free the old buffer before allocating the new one
+                *slot = Some(AlignedBuf::zeroed(bytes)?);
+            }
+            let buf = slot.as_mut().expect("allocated above").as_mut_slice();
+            assert!(buf.len() >= bytes, "workspace too small");
+            let work = unsafe { core::slice::from_raw_parts_mut(buf.as_mut_ptr().cast::<T>(), len) };
+            Ok(f(work))
+        })
+    }
+    #[cfg(not(feature = "std"))]
+    {
+        let mut buf = AlignedBuf::<T>::zeroed(len)?;
+        Ok(f(buf.as_mut_slice()))
+    }
 }
 
 /// `out[i] = a[i * sa] op b[i * sb]` for every `i < out.len()`. A stride of

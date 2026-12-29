@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 const SOURCES: &[&str] = &[
     "src/kernels/cpu/matmul_naive.cpp",
     "src/kernels/cpu/matmul_tiled.cpp",
+    "src/kernels/cpu/gemm.cpp",
     "src/kernels/cpu/matvec.cpp",
     "src/kernels/cpu/vecmat.cpp",
     "src/kernels/cpu/elementwise.cpp",

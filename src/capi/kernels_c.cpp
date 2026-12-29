@@ -35,6 +35,14 @@ size_t openhp_vecmat_row_block(void) { return k::kVecmatRowBlock; }
                                  size_t K) {                                             \
         k::matmul_tiled(A, B, C, M, N, K);                                               \
     }                                                                                    \
+        size_t openhp_gemm_workspace_##S(size_t M, size_t N, size_t K) {                 \
+        return k::gemm_workspace<T>(M, N, K);                                            \
+    }                                                                                    \
+    void openhp_gemm_##S(const T* A, size_t rsa, size_t csa, const T* B, size_t rsb,     \
+                         size_t csb, T* C, size_t ldc, size_t M, size_t N, size_t K,     \
+                         int accumulate, T* work) {                                      \
+        k::gemm(A, rsa, csa, B, rsb, csb, C, ldc, M, N, K, accumulate != 0, work);       \
+    }                                                                                    \
     void openhp_matvec_scalar_##S(const T* A, const T* x, T* y, size_t M, size_t N) {    \
         k::matvec_scalar(A, x, y, M, N);                                                 \
     }                                                                                    \

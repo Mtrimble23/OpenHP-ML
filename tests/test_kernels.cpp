@@ -30,6 +30,8 @@ struct Api<float> {
     static constexpr auto vecmat_cols = openhp_vecmat_cols_f32;
     static constexpr auto matmul_naive = openhp_matmul_naive_f32;
     static constexpr auto matmul_tiled = openhp_matmul_tiled_f32;
+    static constexpr auto gemm = openhp_gemm_f32;
+    static constexpr auto gemm_workspace = openhp_gemm_workspace_f32;
     static constexpr auto binary = openhp_binary_f32;
     static constexpr auto unary = openhp_unary_f32;
     static constexpr auto reduce = openhp_reduce_f32;
@@ -48,6 +50,8 @@ struct Api<double> {
     static constexpr auto vecmat_cols = openhp_vecmat_cols_f64;
     static constexpr auto matmul_naive = openhp_matmul_naive_f64;
     static constexpr auto matmul_tiled = openhp_matmul_tiled_f64;
+    static constexpr auto gemm = openhp_gemm_f64;
+    static constexpr auto gemm_workspace = openhp_gemm_workspace_f64;
     static constexpr auto binary = openhp_binary_f64;
     static constexpr auto unary = openhp_unary_f64;
     static constexpr auto reduce = openhp_reduce_f64;
@@ -211,6 +215,70 @@ void test_matmul_cpu() {
     }
 }
 
+// ---- GEMM, with any strides ------------------------------------------------------
+
+struct Layout {
+    bool transposed;
+    std::size_t pad;
+    const char* name;
+};
+constexpr Layout kLayouts[] = {{false, 0, "rows"}, {false, 3, "padded rows"}, {true, 2, "transposed"}};
+
+template <typename T>
+std::vector<T> store(const std::vector<T>& m, std::size_t rows, std::size_t cols, Layout l,
+                     std::size_t& rs, std::size_t& cs) {
+    if (l.transposed) {
+        rs = 1;
+        cs = rows + l.pad;
+    } else {
+        rs = cols + l.pad;
+        cs = 1;
+    }
+    std::vector<T> out(l.transposed ? cols * cs : rows * rs, kNaN<T>);
+    for (std::size_t i = 0; i < rows; ++i)
+        for (std::size_t j = 0; j < cols; ++j) out[i * rs + j * cs] = m[i * cols + j];
+    return out;
+}
+
+template <typename T>
+void test_gemm_shape(Rng& rng, Shape s) {
+    const auto A = trits<T>(rng, s.M * s.K);
+    const auto B = trits<T>(rng, s.K * s.N);
+    const auto ref = matmul_reference(A, B, s.M, s.N, s.K);
+    const std::size_t ldc = s.N + 2;
+    std::vector<T> work(Api<T>::gemm_workspace(s.M, s.N, s.K));
+    for (Layout la : kLayouts) {
+        for (Layout lb : kLayouts) {
+            std::size_t rsa = 0, csa = 0, rsb = 0, csb = 0;
+            const auto a = store(A, s.M, s.K, la, rsa, csa);
+            const auto b = store(B, s.K, s.N, lb, rsb, csb);
+            for (int accumulate : {0, 1}) {
+                std::vector<T> C(s.M * ldc, accumulate ? T(1) : kNaN<T>);
+                for (std::size_t i = 0; i < s.M; ++i)
+                    for (std::size_t j = s.N; j < ldc; ++j) C[i * ldc + j] = T(7);
+                Api<T>::gemm(a.data(), rsa, csa, b.data(), rsb, csb, C.data(), ldc, s.M, s.N, s.K,
+                             accumulate, work.data());
+                bool ok = true;
+                for (std::size_t i = 0; i < s.M; ++i) {
+                    for (std::size_t j = 0; j < s.N; ++j)
+                        ok &= C[i * ldc + j] == ref[i * s.N + j] + T(accumulate);
+                    for (std::size_t j = s.N; j < ldc; ++j) ok &= C[i * ldc + j] == T(7);
+                }
+                if (!ok) std::printf("  A %s, B %s, accumulate %d\n", la.name, lb.name, accumulate);
+                check(ok, "gemm", s.M, s.N, s.K);
+            }
+        }
+    }
+}
+
+template <typename T>
+void test_gemm() {
+    constexpr Shape kBlockShapes[] = {{130, 70, 600}, {7, 2100, 9}, {125, 33, 1030}};
+    Rng rng;
+    for (Shape s : kShapes) test_gemm_shape<T>(rng, s);
+    for (Shape s : kBlockShapes) test_gemm_shape<T>(rng, s);
+}
+
 void test_f64_precision() {
     const double A[3] = {1e8, 1.0, -1e8};
     const double x[3] = {1.0, 1.0, 1.0};
@@ -226,6 +294,9 @@ void test_f64_precision() {
     check(y == 1.0, "f64 vecmat precision");
     Api<double>::matmul_tiled(A, x, &y, 1, 1, 3);
     check(y == 1.0, "f64 matmul precision");
+    std::vector<double> work(Api<double>::gemm_workspace(1, 1, 3));
+    Api<double>::gemm(A, 3, 1, x, 1, 1, &y, 1, 1, 1, 3, 0, work.data());
+    check(y == 1.0, "f64 gemm precision");
 }
 
 // ---- Element-wise and reductions ----------------------------------------------
@@ -356,6 +427,7 @@ void test_cpu_kernels() {
     test_vecmat<T>();
     test_ranges<T>();
     test_matmul_cpu<T>();
+    test_gemm<T>();
     test_binary<T>();
     test_unary<T>();
     test_reduce<T>();
